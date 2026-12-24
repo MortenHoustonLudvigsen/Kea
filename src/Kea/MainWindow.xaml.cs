@@ -1090,11 +1090,16 @@ public partial class MainWindow : Window
     {
         var filled = WindowChromeHelper.IsFilledZone(this);
         var radius = filled ? 0 : 8;
-        WindowFrame.CornerRadius = new CornerRadius(radius);
+        var dwmCorners = WindowChromeHelper.Apply(this, filled);
+        var clip = !filled && !dwmCorners;
+        WindowFrame.CornerRadius = new CornerRadius(clip ? radius : 0);
         WindowFrame.BorderThickness = new Thickness(0);
         WindowFrame.Padding = new Thickness(0);
-        if (!filled && WindowFrame.ActualWidth > 0 && WindowFrame.ActualHeight > 0)
+        if (clip && WindowFrame.ActualWidth > 0 && WindowFrame.ActualHeight > 0)
         {
+            var chrome = new SolidColorBrush(ThemeManager.ParseColor(AccountStore.SelectedAccount?.Color));
+            Background = chrome;
+            WindowFrame.Background = chrome;
             WindowFrame.Clip = new RectangleGeometry(
                 new Rect(0, 0, WindowFrame.ActualWidth, WindowFrame.ActualHeight),
                 radius,
@@ -1102,8 +1107,11 @@ public partial class MainWindow : Window
         }
         else
         {
+            SetResourceReference(BackgroundProperty, "WindowBackgroundBrush");
+            WindowFrame.SetResourceReference(Border.BackgroundProperty, "WindowBackgroundBrush");
             WindowFrame.Clip = null;
         }
+
         if (PresentationSource.FromVisual(this) is not null)
         {
             var chrome = WindowChrome.GetWindowChrome(this);
@@ -1116,7 +1124,6 @@ public partial class MainWindow : Window
             }
         }
 
-        WindowChromeHelper.Apply(this, filled);
         _resizeGrips.Layout();
     }
 

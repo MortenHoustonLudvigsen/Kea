@@ -14,19 +14,20 @@ internal static class WindowChromeHelper
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 2;
 
-    public static void Apply(Window window, bool squareCorners)
+    public static bool Apply(Window window, bool squareCorners)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero)
         {
-            return;
+            return false;
         }
 
         var corner = squareCorners ? DwmwcpDoNotRound : DwmwcpRound;
-        _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+        var cornerResult = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
 
         var border = DwmwaColorNone;
         _ = DwmSetWindowAttribute(hwnd, DwmwaBorderColor, ref border, sizeof(int));
+        return cornerResult == 0;
     }
 
     public static bool IsFilledZone(Window window)

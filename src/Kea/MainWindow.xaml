@@ -94,8 +94,8 @@
     </Window.Resources>
     <Border x:Name="WindowFrame"
             BorderThickness="0"
-            CornerRadius="8"
-            ClipToBounds="True"
+            CornerRadius="0"
+            ClipToBounds="False"
             Background="{DynamicResource WindowBackgroundBrush}">
     <Grid>
         <Grid.RowDefinitions>
