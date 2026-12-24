@@ -114,7 +114,6 @@
                             VerticalAlignment="Center">
                     <ItemsControl x:Name="AccountStrip"
                                   VerticalAlignment="Center"
-                                  Margin="0,0,8,0"
                                   WindowChrome.IsHitTestVisibleInChrome="True">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -171,23 +170,27 @@
                             Click="OnAddAccountClick">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
-                                <Border x:Name="AddAccountBorder"
-                                        Width="28"
-                                        Height="28"
-                                        CornerRadius="14"
-                                        BorderThickness="2"
-                                        BorderBrush="Transparent"
-                                        Background="#33FFFFFF">
-                                    <TextBlock Text="+"
-                                               Foreground="White"
-                                               FontWeight="SemiBold"
-                                               FontSize="16"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                                </Border>
+                                <Grid Width="28" Height="28" Background="Transparent">
+                                    <Ellipse x:Name="AddAccountRing"
+                                             Width="26"
+                                             Height="26"
+                                             Stroke="White"
+                                             StrokeThickness="1.5"
+                                             StrokeDashArray="2,1.5"
+                                             Fill="Transparent" />
+                                    <Path Width="28"
+                                          Height="28"
+                                          Data="M 14,8 L 14,20 M 8,14 L 20,14"
+                                          Stroke="White"
+                                          StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          Stretch="None"
+                                          SnapsToDevicePixels="True" />
+                                </Grid>
                                 <ControlTemplate.Triggers>
                                     <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter TargetName="AddAccountBorder" Property="Background" Value="#55FFFFFF" />
+                                        <Setter TargetName="AddAccountRing" Property="Stroke" Value="#EEFFFFFF" />
                                     </Trigger>
                                 </ControlTemplate.Triggers>
                             </ControlTemplate>
