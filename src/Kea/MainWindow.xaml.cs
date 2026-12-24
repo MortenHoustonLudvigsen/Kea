@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Windows.Threading;
 using Kea.Models;
 using Kea.Services;
 using Microsoft.Web.WebView2.Core;
@@ -25,7 +26,10 @@ public partial class MainWindow : Window
     private readonly ExtensionLoader _extensionLoader = new();
     private readonly UpdateChecker _updateChecker = new();
     private readonly WinForms.NotifyIcon _trayIcon;
+    private readonly DispatcherTimer _updateTimer;
     private bool _updateCheckInProgress;
+    private Version? _declinedUpdateVersion;
+    private Version? _installPromptVersion;
     private readonly List<AuthPopupWindow> _popups = [];
     private bool _exitRequested;
     private bool _suppressSelection;
@@ -47,6 +51,11 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         _downloadBridge = new DownloadBridge(() => this);
+        _updateTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromHours(1)
+        };
+        _updateTimer.Tick += OnUpdateTimerTick;
         ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
@@ -163,6 +172,8 @@ public partial class MainWindow : Window
         UnwatchVisibleNavigation();
         DisposeWebViews();
         ProfileHost.Dispose();
+        _updateTimer.Stop();
+        _updateTimer.Tick -= OnUpdateTimerTick;
         _trayIcon.Dispose();
         base.OnClosed(e);
     }
@@ -183,6 +194,12 @@ public partial class MainWindow : Window
         }
 
         _ = CheckForUpdatesAsync(manual: false);
+        _updateTimer.Start();
+    }
+
+    private async void OnUpdateTimerTick(object? sender, EventArgs e)
+    {
+        await CheckForUpdatesAsync(manual: false).ConfigureAwait(true);
     }
 
     private void OnAccountStoreChanged(object? sender, EventArgs e)
@@ -365,7 +382,7 @@ public partial class MainWindow : Window
             switch (result.Status)
             {
                 case UpdateCheckStatus.Available when result.Update is UpdateInfo update:
-                    await OfferUpdateAsync(update).ConfigureAwait(true);
+                    await PrepareAndOfferUpdateAsync(update, manual).ConfigureAwait(true);
                     break;
                 case UpdateCheckStatus.Current:
                     if (manual)
@@ -413,24 +430,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task OfferUpdateAsync(UpdateInfo update)
+    private async Task PrepareAndOfferUpdateAsync(UpdateInfo update, bool manual)
     {
-        RestoreFromTray();
-        var choice = MessageBox.Show(
-            this,
-            $"Kea {update.Version} is available. You are running {_updateChecker.CurrentVersion}. Download and install the update now?",
-            "Kea update",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Information);
-
-        if (choice != MessageBoxResult.Yes)
+        if (!manual && _declinedUpdateVersion == update.Version)
         {
-            SetHint($"Kea {update.Version} is available.");
             return;
         }
 
         if (string.IsNullOrWhiteSpace(update.DownloadUrl))
         {
+            if (!manual)
+            {
+                return;
+            }
+
+            RestoreFromTray();
             var open = MessageBox.Show(
                 this,
                 "The latest release does not include Kea.exe. Open the GitHub Releases page?",
@@ -445,10 +459,63 @@ public partial class MainWindow : Window
             return;
         }
 
+        var downloadedPath = _updateChecker.TryGetDownloadedUpdate(update);
+        if (downloadedPath is null)
+        {
+            if (manual)
+            {
+                SetHint("Downloading update…");
+            }
+
+            try
+            {
+                downloadedPath = await _updateChecker.DownloadUpdateAsync(update).ConfigureAwait(true);
+            }
+            catch (Exception ex)
+            {
+                if (manual)
+                {
+                    SetHint("The update could not be downloaded.");
+                    MessageBox.Show(
+                        this,
+                        ex.Message,
+                        "Kea",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                }
+
+                return;
+            }
+        }
+
+        if (!manual && _installPromptVersion == update.Version)
+        {
+            return;
+        }
+
+        OfferInstall(update, downloadedPath, manual);
+    }
+
+    private void OfferInstall(UpdateInfo update, string downloadedPath, bool manual)
+    {
+        _installPromptVersion = update.Version;
+        RestoreFromTray();
+        var choice = MessageBox.Show(
+            this,
+            $"Kea {update.Version} has been downloaded. You are running {_updateChecker.CurrentVersion}. Install the update now?",
+            "Kea update",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+
+        if (choice != MessageBoxResult.Yes)
+        {
+            _declinedUpdateVersion = update.Version;
+            SetHint($"Kea {update.Version} is ready to install.");
+            return;
+        }
+
         try
         {
-            SetHint("Downloading update…");
-            var downloadedPath = await _updateChecker.DownloadUpdateAsync(update).ConfigureAwait(true);
             SetHint("Installing update…");
             UpdateChecker.StartReplaceAndRestart(downloadedPath);
             RequestExit();
@@ -456,12 +523,15 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             SetHint("The update could not be installed.");
-            MessageBox.Show(
-                this,
-                ex.Message,
-                "Kea",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            if (manual)
+            {
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    "Kea",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
         }
     }
 

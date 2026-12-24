@@ -86,24 +86,35 @@ public sealed class UpdateChecker
         using var response = await Http.GetAsync(update.DownloadUrl, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        var folder = Path.Combine(Path.GetTempPath(), "Kea", "updates");
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, $"Kea-{update.Version}.exe");
+        var path = GetDownloadPath(update);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var partialPath = path + ".partial";
 
         await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
-        await using (var output = File.Create(path))
+        await using (var output = File.Create(partialPath))
         {
             await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
         }
 
-        if (!LooksLikeWindowsExecutable(path))
+        if (!LooksLikeWindowsExecutable(partialPath))
         {
-            File.Delete(path);
+            File.Delete(partialPath);
             throw new InvalidOperationException("The downloaded update was not a Windows program.");
         }
 
+        File.Move(partialPath, path, overwrite: true);
         return path;
     }
+
+    public string? TryGetDownloadedUpdate(UpdateInfo update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        var path = GetDownloadPath(update);
+        return File.Exists(path) && LooksLikeWindowsExecutable(path) ? path : null;
+    }
+
+    private static string GetDownloadPath(UpdateInfo update) =>
+        Path.Combine(Path.GetTempPath(), "Kea", "updates", $"Kea-{update.Version}.exe");
 
     public static void StartReplaceAndRestart(string downloadedExePath)
     {
