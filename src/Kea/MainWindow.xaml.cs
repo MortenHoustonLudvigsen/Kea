@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<Guid, AccountViews> _views = [];
     private readonly NavigationGuard _navigationGuard = new();
     private readonly NotificationBridge _notificationBridge = new();
+    private readonly DownloadBridge _downloadBridge;
     private readonly MarkdownComposer _markdownComposer = new();
     private readonly ExtensionLoader _extensionLoader = new();
     private readonly UpdateChecker _updateChecker = new();
@@ -45,12 +46,16 @@ public partial class MainWindow : Window
 
         InitializeComponent();
 
+        _downloadBridge = new DownloadBridge(() => this);
         ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
         _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested += OnPopupRequested;
+        _navigationGuard.ExternalNavigationRequested += OnExternalNavigationRequested;
         _notificationBridge.Activated += OnNotificationActivated;
+        _downloadBridge.DownloadStarted += OnDownloadStarted;
+        _downloadBridge.DownloadFinished += OnDownloadFinished;
         _markdownComposer.StatusChanged += OnMarkdownStatusChanged;
         Loaded += OnLoaded;
         SourceInitialized += OnSourceInitialized;
@@ -149,7 +154,10 @@ public partial class MainWindow : Window
         AccountStore.Changed -= OnAccountStoreChanged;
         _navigationGuard.WorkspaceSwitchRequested -= OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested -= OnPopupRequested;
+        _navigationGuard.ExternalNavigationRequested -= OnExternalNavigationRequested;
         _notificationBridge.Activated -= OnNotificationActivated;
+        _downloadBridge.DownloadStarted -= OnDownloadStarted;
+        _downloadBridge.DownloadFinished -= OnDownloadFinished;
         _markdownComposer.StatusChanged -= OnMarkdownStatusChanged;
         ClosePopups();
         UnwatchVisibleNavigation();
@@ -478,6 +486,7 @@ public partial class MainWindow : Window
 
             var popupCore = popup.Core;
             _navigationGuard.Attach(popupCore);
+            _downloadBridge.Attach(popupCore);
             if (FindAccount(e.Opener) is Account account)
             {
                 _notificationBridge.Attach(popupCore, account);
@@ -486,6 +495,7 @@ public partial class MainWindow : Window
             popup.Closed += (_, _) =>
             {
                 _navigationGuard.Detach(popupCore);
+                _downloadBridge.Detach(popupCore);
                 _notificationBridge.Detach(popupCore);
                 _popups.Remove(popup);
             };
@@ -606,6 +616,51 @@ public partial class MainWindow : Window
         });
     }
 
+    private void OnDownloadStarted(object? sender, CoreWebView2 core)
+    {
+        _navigationGuard.NoteDownloadStarting(core);
+        SetHint("Choose where to save the download.");
+    }
+
+    private void OnDownloadFinished(object? sender, DownloadFinishedEventArgs e)
+    {
+        _navigationGuard.NoteDownloadFinished(e.Core);
+        if (e.Cancelled)
+        {
+            SetHint("Download cancelled.");
+        }
+        else if (!string.IsNullOrWhiteSpace(e.Path))
+        {
+            SetHint($"Saved {Path.GetFileName(e.Path)}.");
+        }
+        else
+        {
+            SetHint("The download did not finish.");
+        }
+
+        try
+        {
+            var popup = _popups.FirstOrDefault(item => item.Core == e.Core);
+            if (popup is not null && !NavigationGuard.IsAllowedInApp(e.Core.Source))
+            {
+                popup.Close();
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void OnExternalNavigationRequested(object? sender, ExternalNavigationEventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var popup = _popups.FirstOrDefault(item => item.Core == e.Core);
+            popup?.Close();
+            NavigationGuard.OpenExternal(e.Uri);
+        });
+    }
+
     private void OnMarkdownStatusChanged(object? sender, string message)
     {
         Dispatcher.BeginInvoke(() => SetHint(message));
@@ -693,6 +748,7 @@ public partial class MainWindow : Window
         }
 
         _navigationGuard.Attach(webView.CoreWebView2);
+        _downloadBridge.Attach(webView.CoreWebView2);
         _notificationBridge.Attach(webView.CoreWebView2, account);
 
         if (attachExtensions)
@@ -784,6 +840,7 @@ public partial class MainWindow : Window
         {
             webView.CoreWebView2.NavigationCompleted -= OnAccountViewNavigationCompleted;
             _navigationGuard.Detach(webView.CoreWebView2);
+            _downloadBridge.Detach(webView.CoreWebView2);
             _notificationBridge.Detach(webView.CoreWebView2);
             if (detachMarkdown)
             {

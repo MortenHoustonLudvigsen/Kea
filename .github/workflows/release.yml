@@ -2,49 +2,80 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - master
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Existing tag to attach the installer to, for example v1.0.3"
-        required: true
-        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-master
+  cancel-in-progress: false
+
 jobs:
-  installer:
+  release:
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
 
+      - name: Choose next version
+        id: version
+        shell: pwsh
+        run: |
+          $latest = [version]'0.0.0'
+          git tag -l 'v*' | ForEach-Object {
+            $text = $_.TrimStart('v')
+            $parsed = $null
+            if ([version]::TryParse($text, [ref]$parsed) -and $parsed -gt $latest) {
+              $latest = $parsed
+            }
+          }
+
+          $projectText = (Select-Xml -Path 'src/Kea/Kea.csproj' -XPath '//Version' | Select-Object -First 1).Node.InnerText
+          $projectVersion = $null
+          if (-not [version]::TryParse($projectText, [ref]$projectVersion)) {
+            $projectVersion = [version]'1.0.0'
+          }
+
+          if ($projectVersion -gt $latest) {
+            $next = $projectVersion
+          } else {
+            $next = [version]::new($latest.Major, $latest.Minor, $latest.Build + 1)
+          }
+
+          $version = '{0}.{1}.{2}' -f $next.Major, $next.Minor, $next.Build
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Releasing Kea $version"
+
       - name: Publish Kea
-        run: dotnet publish src/Kea/Kea.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $fileVersion = "$version.0"
+          dotnet publish src/Kea/Kea.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64 `
+            -p:Version=$version -p:FileVersion=$fileVersion -p:InformationalVersion=$version
+          if (-not (Test-Path 'publish/win-x64/Kea.exe')) {
+            throw 'Kea.exe was not published.'
+          }
 
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
-
-      - name: Build installer
-        run: & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\Kea.iss
-
-      - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: KeaSetup
-          path: dist/KeaSetup.exe
-
-      - name: Attach installer to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          files: dist/KeaSetup.exe
-          fail_on_unmatched_files: true
-          generate_release_notes: true
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ steps.version.outputs.tag }}'
+          $version = '${{ steps.version.outputs.version }}'
+          gh release create $tag 'publish/win-x64/Kea.exe' `
+            --title "Kea $version" `
+            --generate-notes `
+            --target '${{ github.sha }}'

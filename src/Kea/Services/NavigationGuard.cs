@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Kea.Models;
 using Microsoft.Web.WebView2.Core;
@@ -75,9 +76,14 @@ public sealed class NavigationGuard
         "families.google.com"
     ];
 
+    private readonly ConcurrentDictionary<CoreWebView2, PendingExternalNavigation> _pendingExternal = new();
+    private readonly ConcurrentDictionary<CoreWebView2, byte> _downloadCores = new();
+
     public event EventHandler<WorkspaceNavigationEventArgs>? WorkspaceSwitchRequested;
 
     public event EventHandler<PopupRequestedEventArgs>? PopupRequested;
+
+    public event EventHandler<ExternalNavigationEventArgs>? ExternalNavigationRequested;
 
     public void Attach(CoreWebView2 core)
     {
@@ -85,8 +91,10 @@ public sealed class NavigationGuard
 
         core.NavigationStarting -= OnNavigationStarting;
         core.NewWindowRequested -= OnNewWindowRequested;
+        core.NavigationCompleted -= OnNavigationCompleted;
         core.NavigationStarting += OnNavigationStarting;
         core.NewWindowRequested += OnNewWindowRequested;
+        core.NavigationCompleted += OnNavigationCompleted;
     }
 
     public void Detach(CoreWebView2 core)
@@ -94,6 +102,25 @@ public sealed class NavigationGuard
         ArgumentNullException.ThrowIfNull(core);
         core.NavigationStarting -= OnNavigationStarting;
         core.NewWindowRequested -= OnNewWindowRequested;
+        core.NavigationCompleted -= OnNavigationCompleted;
+        _pendingExternal.TryRemove(core, out _);
+        _downloadCores.TryRemove(core, out _);
+    }
+
+    public void NoteDownloadStarting(CoreWebView2 core)
+    {
+        ArgumentNullException.ThrowIfNull(core);
+        _downloadCores[core] = 0;
+        if (_pendingExternal.TryRemove(core, out var pending))
+        {
+            RestoreAllowedSource(core, pending.PreviousSource);
+        }
+    }
+
+    public void NoteDownloadFinished(CoreWebView2 core)
+    {
+        ArgumentNullException.ThrowIfNull(core);
+        _downloadCores.TryRemove(core, out _);
     }
 
     public static bool IsAllowedInApp(string? uriString)
@@ -229,6 +256,19 @@ public sealed class NavigationGuard
 
         if (IsAllowedInApp(e.Uri))
         {
+            if (sender is CoreWebView2 allowedCore)
+            {
+                _pendingExternal.TryRemove(allowedCore, out _);
+            }
+
+            return;
+        }
+
+        // Keep the navigation in WebView2 long enough for DownloadStarting.
+        // A real page is handed to the default browser after it loads.
+        if (sender is CoreWebView2 core)
+        {
+            _pendingExternal[core] = new PendingExternalNavigation(core.Source, e.Uri);
             return;
         }
 
@@ -243,8 +283,9 @@ public sealed class NavigationGuard
         {
             // New-tab Gmail, Calendar, and Google sign-in links stay in a new
             // Kea window on the same account profile. Same-tab hops still switch
-            // Mail and Calendar in the current window.
-            if (IsAllowedInApp(e.Uri) && sender is CoreWebView2 opener)
+            // Mail and Calendar in the current window. Other http(s) windows stay
+            // in Kea until WebView2 reports whether the response is a download.
+            if (sender is CoreWebView2 opener && CanOpenInKeaWindow(e.Uri))
             {
                 var popup = await RequestPopupAsync(opener, e).ConfigureAwait(true);
                 if (popup is not null)
@@ -255,12 +296,18 @@ public sealed class NavigationGuard
                 }
 
                 if (!string.IsNullOrWhiteSpace(e.Uri) &&
-                    !e.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase))
+                    !e.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase) &&
+                    IsAllowedInApp(e.Uri))
                 {
                     opener.Navigate(e.Uri);
                 }
 
                 e.Handled = true;
+                if (!IsAllowedInApp(e.Uri))
+                {
+                    OpenExternal(e.Uri);
+                }
+
                 return;
             }
 
@@ -285,6 +332,99 @@ public sealed class NavigationGuard
         var request = new PopupRequestedEventArgs(opener, args);
         PopupRequested.Invoke(this, request);
         return await request.PopupTask.ConfigureAwait(true);
+    }
+
+    private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (sender is not CoreWebView2 core ||
+            !_pendingExternal.TryGetValue(core, out var pending))
+        {
+            return;
+        }
+
+        if (_downloadCores.ContainsKey(core))
+        {
+            _pendingExternal.TryRemove(core, out _);
+            RestoreAllowedSource(core, pending.PreviousSource);
+            return;
+        }
+
+        if (!e.IsSuccess)
+        {
+            _ = ResolveFailedExternalAsync(core);
+            return;
+        }
+
+        if (IsAllowedInApp(core.Source))
+        {
+            _pendingExternal.TryRemove(core, out _);
+            return;
+        }
+
+        _ = ConfirmExternalPageAsync(core, pending);
+    }
+
+    private async Task ConfirmExternalPageAsync(CoreWebView2 core, PendingExternalNavigation pending)
+    {
+        await Task.Delay(400).ConfigureAwait(true);
+        if (_downloadCores.ContainsKey(core) ||
+            !_pendingExternal.TryRemove(core, out _))
+        {
+            return;
+        }
+
+        if (IsAllowedInApp(core.Source))
+        {
+            return;
+        }
+
+        RestoreAllowedSource(core, pending.PreviousSource);
+        ExternalNavigationRequested?.Invoke(
+            this,
+            new ExternalNavigationEventArgs(core, pending.TargetUri ?? core.Source));
+    }
+
+    private async Task ResolveFailedExternalAsync(CoreWebView2 core)
+    {
+        await Task.Delay(1500).ConfigureAwait(true);
+        if (_downloadCores.ContainsKey(core) ||
+            !_pendingExternal.TryRemove(core, out var pending))
+        {
+            return;
+        }
+
+        RestoreAllowedSource(core, pending.PreviousSource);
+    }
+
+    private static void RestoreAllowedSource(CoreWebView2 core, string? previousSource)
+    {
+        if (string.IsNullOrWhiteSpace(previousSource) ||
+            previousSource.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
+            !IsAllowedInApp(previousSource) ||
+            string.Equals(core.Source, previousSource, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            core.Navigate(previousSource);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private static bool CanOpenInKeaWindow(string? uriString)
+    {
+        if (string.IsNullOrWhiteSpace(uriString) || IsAllowedInApp(uriString))
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(uriString, UriKind.Absolute, out var uri) &&
+               (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+                uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool TryRequestWorkspaceSwitch(object? sender, string? uriString)
@@ -400,6 +540,20 @@ public sealed class WorkspaceNavigationEventArgs : EventArgs
     public WorkspaceKind Workspace { get; }
 
     public string? Uri { get; }
+}
+
+public sealed class ExternalNavigationEventArgs(CoreWebView2 core, string? uri) : EventArgs
+{
+    public CoreWebView2 Core { get; } = core;
+
+    public string? Uri { get; } = uri;
+}
+
+public sealed class PendingExternalNavigation(string? previousSource, string? targetUri)
+{
+    public string? PreviousSource { get; } = previousSource;
+
+    public string? TargetUri { get; } = targetUri;
 }
 
 public sealed class PopupRequestedEventArgs : EventArgs

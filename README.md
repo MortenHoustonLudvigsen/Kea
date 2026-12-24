@@ -9,7 +9,7 @@ v1 covers email and calendar only. It does not include Docs, Sheets, Drive, Chat
 - Windows 10 or later
 - [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Evergreen)
 
-A published `Kea.exe` is self-contained and does not need a separate .NET install. The WebView2 Evergreen Runtime is still required. Setup installs it from Microsoft when it is missing. The runtime is not bundled in `KeaSetup.exe`.
+A published `Kea.exe` is self-contained and does not need a separate .NET install. The WebView2 Evergreen Runtime is still required.
 
 To build from source you need the .NET 10 SDK (`net10.0-windows`). This repo pins SDK 10.0.302 via `global.json`. A framework-dependent `dotnet run` also needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 
@@ -43,7 +43,7 @@ In PowerShell:
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Kea'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'Kea.exe'
-Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/download/v1.0.3/Kea.exe' -OutFile $exe
+Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/latest/download/Kea.exe' -OutFile $exe
 Start-Process $exe
 ```
 
@@ -51,20 +51,11 @@ That downloads `Kea.exe` into `%LOCALAPPDATA%\Programs\Kea` and starts it.
 
 ## Install
 
-Download `Kea.exe` from the [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) page for this repository. An optional Windows setup package, `KeaSetup.exe`, is still built locally.
+Download `Kea.exe` from the [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) page for this repository. Each release includes only `Kea.exe`.
 
-The installer is per-user. It copies `Kea.exe` to `%LOCALAPPDATA%\Programs\Kea`, adds a Start menu shortcut, and registers Kea in Apps and Features. Uninstall removes the program files and shortcuts. It leaves `%LOCALAPPDATA%\Kea` in place so accounts, profiles, and extension settings stay on disk.
+Kea still needs the WebView2 Evergreen Runtime. If it is missing, install it from Microsoft before starting Kea.
 
-Kea still needs the WebView2 Evergreen Runtime. The installer does not bundle that runtime. Setup checks the Microsoft Edge Update registry keys for an installed Evergreen Runtime. If the runtime is already present, setup leaves it in place. If it is missing, setup downloads and runs Microsoft's official Evergreen bootstrapper, then continues only if the runtime is present. If the download or install fails, setup stops with a message.
-
-Build the installer locally after publishing:
-
-```powershell
-dotnet publish src/Kea/Kea.csproj -c Release -r win-x64 --self-contained true -o publish/win-x64
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\Kea.iss
-```
-
-The compiled setup file is `dist/KeaSetup.exe`. Pushing a `v*` tag runs `.github/workflows/release.yml`, which publishes the same installer and attaches `KeaSetup.exe` to the matching GitHub Release.
+Each push to `master` runs `.github/workflows/release.yml`. That workflow builds the self-contained win-x64 `Kea.exe`, gives it a new version, and publishes a GitHub Release with that file.
 
 ## Updates
 
@@ -79,6 +70,8 @@ Sign-in stays on Google’s pages inside WebView2. Kea never sees the password. 
 Closing the window hides Kea to the tray. Use the tray menu to open or exit. A second launch restores the existing instance.
 
 Gmail and Google Calendar stay in the account view, along with Google sign-in hops. A link that opens a new tab and stays on Gmail, Calendar, or Google sign-in opens a new Kea window on the same account profile. Other `http(s)` links, including Docs, Drive, Chat, and Meet, open in the default browser.
+
+Download links, including Gmail attachments, stay in Kea. Kea asks where to save the file, starting in the Downloads folder, and shows a Windows notification when the download finishes. Clicking that notification opens the saved file in File Explorer.
 
 Kea grants WebView2 notification permission for Gmail and Calendar, then forwards those web notifications as native Windows toasts. Clicking a toast restores Kea and the account that produced it.
 

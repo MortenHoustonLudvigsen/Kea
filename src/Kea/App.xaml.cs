@@ -66,6 +66,11 @@ public partial class App : Application
 
     private void OnToastActivated(Microsoft.Toolkit.Uwp.Notifications.ToastNotificationActivatedEventArgsCompat e)
     {
+        if (DownloadBridge.TryHandleToast(e.Argument))
+        {
+            return;
+        }
+
         Dispatcher.BeginInvoke(RestoreMainWindow, DispatcherPriority.Normal);
     }
 
