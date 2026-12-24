@@ -3,7 +3,9 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shell;
 using Kea.Models;
 using Kea.Services;
 using Microsoft.Web.WebView2.Core;
@@ -21,7 +23,6 @@ public partial class MainWindow : Window
     private readonly MarkdownComposer _markdownComposer = new();
     private readonly ExtensionLoader _extensionLoader = new();
     private readonly UpdateChecker _updateChecker = new();
-    private readonly AppSettingsStore _settingsStore = new();
     private readonly WinForms.NotifyIcon _trayIcon;
     private bool _updateCheckInProgress;
     private readonly List<AuthPopupWindow> _popups = [];
@@ -44,8 +45,7 @@ public partial class MainWindow : Window
 
         InitializeComponent();
 
-        _settingsStore.Load();
-        ThemeManager.Apply(_settingsStore.Theme);
+        ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
         _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
@@ -53,6 +53,14 @@ public partial class MainWindow : Window
         _notificationBridge.Activated += OnNotificationActivated;
         _markdownComposer.StatusChanged += OnMarkdownStatusChanged;
         Loaded += OnLoaded;
+        SourceInitialized += OnSourceInitialized;
+        SizeChanged += (_, _) => ApplyWindowShape();
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        SourceInitialized -= OnSourceInitialized;
+        ApplyWindowShape();
     }
 
     /// <summary>Persistent account list used by the rail and later phases.</summary>
@@ -182,7 +190,7 @@ public partial class MainWindow : Window
             AccountStrip.ItemsSource = AccountStore.Accounts
                 .Select(account => new AccountHeaderItem(
                     account.Id,
-                    account.DisplayName,
+                    account.AccountName,
                     account.Color,
                     account.Id == AccountStore.SelectedAccountId))
                 .ToList();
@@ -215,15 +223,6 @@ public partial class MainWindow : Window
         await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
     }
 
-    public void ApplyTheme(AppTheme theme)
-    {
-        _settingsStore.SetTheme(theme);
-        ThemeManager.Apply(theme);
-        Background = (Brush)FindResource("WindowBackgroundBrush");
-        Foreground = (Brush)FindResource("TextPrimaryBrush");
-        ApplyHeaderChrome();
-    }
-
     public void OpenExtensions()
     {
         var dialog = new ExtensionsWindow(_extensionLoader, ActiveWebView?.CoreWebView2)
@@ -239,10 +238,21 @@ public partial class MainWindow : Window
 
     public Task RemoveSelectedAccountAsync() => RemoveSelectedAccountCoreAsync();
 
-    private async void OnAddAccountClick(object sender, RoutedEventArgs e)
+    public async Task AddAccountFromUiAsync()
     {
         var account = AccountStore.Add();
         await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+    }
+
+    public async Task RemoveAccountFromUiAsync(Guid accountId)
+    {
+        AccountStore.Select(accountId);
+        await RemoveSelectedAccountCoreAsync().ConfigureAwait(true);
+    }
+
+    private async void OnAddAccountClick(object sender, RoutedEventArgs e)
+    {
+        await AddAccountFromUiAsync().ConfigureAwait(true);
     }
 
     private void OnSettingsClick(object sender, RoutedEventArgs e)
@@ -265,7 +275,7 @@ public partial class MainWindow : Window
 
         var result = MessageBox.Show(
             this,
-            $"Remove {account.DisplayName}? The Gmail and Calendar profile folder is kept on disk in this version.",
+            $"Remove {account.AccountName}? The Gmail and Calendar profile folder is kept on disk in this version.",
             "Remove account",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -466,14 +476,17 @@ public partial class MainWindow : Window
                 return;
             }
 
-            _navigationGuard.Attach(popup.Core);
+            var popupCore = popup.Core;
+            _navigationGuard.Attach(popupCore);
+            if (FindAccount(e.Opener) is Account account)
+            {
+                _notificationBridge.Attach(popupCore, account);
+            }
+
             popup.Closed += (_, _) =>
             {
-                if (popup.Core is not null)
-                {
-                    _navigationGuard.Detach(popup.Core);
-                }
-
+                _navigationGuard.Detach(popupCore);
+                _notificationBridge.Detach(popupCore);
                 _popups.Remove(popup);
             };
             _popups.Add(popup);
@@ -487,6 +500,13 @@ public partial class MainWindow : Window
 
     private static void ApplyPopupFeatures(Window popup, CoreWebView2WindowFeatures features)
     {
+        if (!features.HasSize)
+        {
+            popup.Width = 1100;
+            popup.Height = 800;
+            popup.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+
         if (features.HasSize)
         {
             if (features.Width > 0)
@@ -551,6 +571,7 @@ public partial class MainWindow : Window
         if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
         {
             HideStatus();
+            _ = CaptureAccountEmailAsync(core);
         }
     }
 
@@ -609,11 +630,15 @@ public partial class MainWindow : Window
             _visibleAccountId = account.Id;
             _visibleWorkspace = workspace;
             Title = workspace == WorkspaceKind.Calendar
-                ? $"Kea — {account.DisplayName} — Calendar"
-                : $"Kea — {account.DisplayName} — Gmail";
+                ? $"Kea — {account.AccountName} — Calendar"
+                : $"Kea — {account.AccountName} — Gmail";
             ApplyHeaderChrome();
             UpdateWorkspaceButtons();
             WatchVisibleNavigation(webView);
+            if (webView.CoreWebView2 is CoreWebView2 core)
+            {
+                _ = CaptureAccountEmailAsync(core);
+            }
         }
         catch (Exception ex)
         {
@@ -680,7 +705,45 @@ public partial class MainWindow : Window
             await _markdownComposer.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
         }
 
+        webView.CoreWebView2.NavigationCompleted += OnAccountViewNavigationCompleted;
         ProfileHost.NavigateToWorkspace(webView, workspace);
+    }
+
+    private async void OnAccountViewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
+        {
+            await CaptureAccountEmailAsync(core).ConfigureAwait(true);
+        }
+    }
+
+    private async Task CaptureAccountEmailAsync(CoreWebView2 core)
+    {
+        var accountId = FindAccountId(core);
+        if (accountId is null)
+        {
+            return;
+        }
+
+        var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == accountId.Value);
+        if (account is null || !string.IsNullOrWhiteSpace(account.Email))
+        {
+            return;
+        }
+
+        var email = await AccountEmailReader.TryReadAsync(core).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return;
+        }
+
+        AccountStore.SetEmail(account.Id, email);
+        if (AccountStore.SelectedAccountId == account.Id)
+        {
+            Title = _visibleWorkspace == WorkspaceKind.Calendar
+                ? $"Kea — {email} — Calendar"
+                : $"Kea — {email} — Gmail";
+        }
     }
 
     private async Task DisposeAccountViewAsync(Guid accountId)
@@ -719,6 +782,7 @@ public partial class MainWindow : Window
     {
         if (webView.CoreWebView2 is not null)
         {
+            webView.CoreWebView2.NavigationCompleted -= OnAccountViewNavigationCompleted;
             _navigationGuard.Detach(webView.CoreWebView2);
             _notificationBridge.Detach(webView.CoreWebView2);
             if (detachMarkdown)
@@ -741,17 +805,28 @@ public partial class MainWindow : Window
         return workspace == WorkspaceKind.Calendar ? views.Calendar : views.Mail;
     }
 
-    private Guid? FindAccountId(CoreWebView2 core)
+    private Guid? FindAccountId(CoreWebView2 core) =>
+        FindAccount(core)?.Id ?? AccountStore.SelectedAccountId;
+
+    private Account? FindAccount(CoreWebView2 core)
     {
         foreach (var pair in _views)
         {
             if (pair.Value.Mail.CoreWebView2 == core || pair.Value.Calendar.CoreWebView2 == core)
             {
-                return pair.Key;
+                return AccountStore.Accounts.FirstOrDefault(account => account.Id == pair.Key);
             }
         }
 
-        return AccountStore.SelectedAccountId;
+        foreach (var account in AccountStore.Accounts)
+        {
+            if (ProfileHost.TryGetEnvironment(account.Id) == core.Environment)
+            {
+                return account;
+            }
+        }
+
+        return AccountStore.SelectedAccount;
     }
 
     private void UpdateWorkspaceButtons()
@@ -781,8 +856,37 @@ public partial class MainWindow : Window
         MaximizeButton.Content = maximized ? "\uE923" : "\uE922";
         MaximizeButton.ToolTip = maximized ? "Restore" : "Maximize";
         MaximizeButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, maximized ? "Restore" : "Maximize");
-        WindowFrame.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
+        ApplyWindowShape();
+    }
+
+    private void ApplyWindowShape()
+    {
+        var maximized = WindowState == WindowState.Maximized;
+        var radius = maximized ? 0 : 8;
+        WindowFrame.CornerRadius = new CornerRadius(radius);
+        WindowFrame.BorderThickness = new Thickness(0);
         WindowFrame.Padding = maximized ? new Thickness(8) : new Thickness(0);
+        if (!maximized && WindowFrame.ActualWidth > 0 && WindowFrame.ActualHeight > 0)
+        {
+            WindowFrame.Clip = new RectangleGeometry(
+                new Rect(0, 0, WindowFrame.ActualWidth, WindowFrame.ActualHeight),
+                radius,
+                radius);
+        }
+        else
+        {
+            WindowFrame.Clip = null;
+        }
+        if (PresentationSource.FromVisual(this) is not null)
+        {
+            var chrome = WindowChrome.GetWindowChrome(this);
+            if (chrome is not null)
+            {
+                chrome.CornerRadius = new CornerRadius(radius);
+            }
+        }
+
+        WindowChromeHelper.Apply(this, maximized);
     }
 
     private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;

@@ -3,17 +3,17 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#1B1C1F" />
-        <SolidColorBrush x:Key="RailBackgroundBrush" Color="#141518" />
-        <SolidColorBrush x:Key="PanelBrush" Color="#22242A" />
-        <SolidColorBrush x:Key="BorderBrushMuted" Color="#2E3138" />
-        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#E8E8EA" />
-        <SolidColorBrush x:Key="TextMutedBrush" Color="#9AA0A6" />
-        <SolidColorBrush x:Key="AccentBrush" Color="#4C8BF5" />
-        <SolidColorBrush x:Key="DangerBrush" Color="#E06C75" />
-        <SolidColorBrush x:Key="HoverBrush" Color="#2A2D34" />
-        <SolidColorBrush x:Key="SelectedBrush" Color="#2F3540" />
-        <SolidColorBrush x:Key="OverlayBrush" Color="#CC1B1C1F" />
+        <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#F4F5F7" />
+        <SolidColorBrush x:Key="RailBackgroundBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="BorderBrushMuted" Color="#D0D4DA" />
+        <SolidColorBrush x:Key="TextPrimaryBrush" Color="#1B1C1F" />
+        <SolidColorBrush x:Key="TextMutedBrush" Color="#5F6368" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#1A73E8" />
+        <SolidColorBrush x:Key="DangerBrush" Color="#D93025" />
+        <SolidColorBrush x:Key="HoverBrush" Color="#E8EAED" />
+        <SolidColorBrush x:Key="SelectedBrush" Color="#D2E3FC" />
+        <SolidColorBrush x:Key="OverlayBrush" Color="#CCF4F5F7" />
 
         <Style TargetType="Button" x:Key="RailButtonStyle">
             <Setter Property="Background" Value="{StaticResource PanelBrush}" />

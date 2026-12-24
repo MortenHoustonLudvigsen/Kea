@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Kea.Models;
 using Kea.Services;
 
@@ -11,17 +13,30 @@ public partial class SettingsWindow : Window
     private static readonly string[] Palette =
     [
         "#4C8BF5",
+        "#578BD3",
         "#E06C75",
+        "#D4594F",
         "#98C379",
+        "#64B10A",
         "#E5C07B",
+        "#E1B008",
         "#C678DD",
+        "#857ACC",
         "#56B6C2",
+        "#47C4BE",
         "#D19A66",
-        "#61AFEF"
+        "#E38624",
+        "#61AFEF",
+        "#3B4E7E"
     ];
 
     private readonly MainWindow _owner;
-    private bool _suppressTheme;
+    private bool _suppressPicker;
+    private Guid? _selectedAccountId;
+    private double _hue;
+    private double _saturation = 1;
+    private double _value = 1;
+    private bool _draggingSv;
 
     public SettingsWindow(MainWindow owner)
     {
@@ -29,6 +44,8 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         Loaded += OnLoaded;
         owner.AccountStore.Changed += OnAccountsChanged;
+        PresetSwatchList.ItemsSource = Palette;
+        HueTrack.Fill = CreateHueBrush();
     }
 
     protected override void OnClosed(EventArgs e)
@@ -40,88 +57,231 @@ public partial class SettingsWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
-        _suppressTheme = true;
-        try
-        {
-            LightThemeRadio.IsChecked = ThemeManager.Current == AppTheme.Light;
-            DarkThemeRadio.IsChecked = ThemeManager.Current != AppTheme.Light;
-        }
-        finally
-        {
-            _suppressTheme = false;
-        }
-
-        VersionText.Text = $"Kea {new UpdateChecker().CurrentVersion}";
+        var version = $"Kea {new UpdateChecker().CurrentVersion}";
+        VersionText.Text = version;
+        VersionDetailText.Text = version;
         RefreshAccounts();
-        MarkdownButton.IsEnabled = _owner.IsMailWorkspace;
+        ShowGeneral();
     }
 
     private void OnAccountsChanged(object? sender, EventArgs e)
     {
-        Dispatcher.Invoke(RefreshAccounts);
+        Dispatcher.Invoke(() =>
+        {
+            RefreshAccounts();
+            if (_selectedAccountId is Guid id &&
+                _owner.AccountStore.Accounts.All(account => account.Id != id))
+            {
+                ShowGeneral();
+            }
+            else if (AccountPane.Visibility == Visibility.Visible)
+            {
+                ShowAccount(_selectedAccountId);
+            }
+        });
     }
 
     private void RefreshAccounts()
     {
-        AccountColorList.ItemsSource = _owner.AccountStore.Accounts
-            .Select(account => new AccountColorItem(account.Id, account.DisplayName, account.Color, Palette))
+        var selectedNav = TryFindResource("SelectedBrush") as Brush ?? Brushes.Transparent;
+        AccountNavList.ItemsSource = _owner.AccountStore.Accounts
+            .Select(account => new AccountNavItem(
+                account.Id,
+                account.AccountName,
+                account.Color,
+                account.Id == _selectedAccountId ? selectedNav : Brushes.Transparent))
             .ToList();
         MarkdownButton.IsEnabled = _owner.IsMailWorkspace;
     }
 
-    private void OnLightThemeChecked(object sender, RoutedEventArgs e)
-    {
-        if (_suppressTheme)
-        {
-            return;
-        }
+    private void OnGeneralNavClick(object sender, RoutedEventArgs e) => ShowGeneral();
 
-        _owner.ApplyTheme(AppTheme.Light);
-        StatusText.Text = "Light mode is on.";
+    private void OnMailNavClick(object sender, RoutedEventArgs e) => ShowPane(MailPane, MailNavButton);
+
+    private void OnExtensionsNavClick(object sender, RoutedEventArgs e) => ShowPane(ExtensionsPane, ExtensionsNavButton);
+
+    private void OnUpdatesNavClick(object sender, RoutedEventArgs e) => ShowPane(UpdatesPane, UpdatesNavButton);
+
+    private void OnAccountNavClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid id })
+        {
+            ShowAccount(id);
+        }
     }
 
-    private void OnDarkThemeChecked(object sender, RoutedEventArgs e)
+    private async void OnAddAccountClick(object sender, RoutedEventArgs e)
     {
-        if (_suppressTheme)
+        await _owner.AddAccountFromUiAsync().ConfigureAwait(true);
+        if (_owner.AccountStore.SelectedAccountId is Guid id)
         {
-            return;
+            ShowAccount(id);
         }
-
-        _owner.ApplyTheme(AppTheme.Dark);
-        StatusText.Text = "Dark mode is on.";
     }
 
-    private void OnColorSwatchClick(object sender, RoutedEventArgs e)
+    private void ShowGeneral()
     {
-        if (sender is not Button { Tag: string color } button)
-        {
-            return;
-        }
-
-        var item = FindAccountItem(button);
-        if (item is null)
-        {
-            return;
-        }
-
-        _owner.AccountStore.SetColor(item.Id, color);
-        StatusText.Text = $"{item.DisplayName} color updated.";
+        _selectedAccountId = null;
+        ShowPane(GeneralPane, GeneralNavButton);
+        RefreshAccounts();
     }
 
-    private static AccountColorItem? FindAccountItem(DependencyObject start)
+    private void ShowAccount(Guid? accountId)
     {
-        var current = start;
-        while (current is not null)
+        if (accountId is not Guid id)
         {
-            if (current is FrameworkElement { DataContext: AccountColorItem item })
-            {
-                return item;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
+            ShowGeneral();
+            return;
         }
 
-        return null;
+        var account = _owner.AccountStore.Accounts.FirstOrDefault(item => item.Id == id);
+        if (account is null)
+        {
+            ShowGeneral();
+            return;
+        }
+
+        _selectedAccountId = id;
+        AccountEmailText.Text = account.AccountName;
+        ShowPane(AccountPane, null);
+        LoadPicker(account.Color);
+        RefreshAccounts();
+    }
+
+    private void ShowPane(UIElement pane, Button? navButton)
+    {
+        GeneralPane.Visibility = pane == GeneralPane ? Visibility.Visible : Visibility.Collapsed;
+        AccountPane.Visibility = pane == AccountPane ? Visibility.Visible : Visibility.Collapsed;
+        MailPane.Visibility = pane == MailPane ? Visibility.Visible : Visibility.Collapsed;
+        ExtensionsPane.Visibility = pane == ExtensionsPane ? Visibility.Visible : Visibility.Collapsed;
+        UpdatesPane.Visibility = pane == UpdatesPane ? Visibility.Visible : Visibility.Collapsed;
+
+        var selected = TryFindResource("SelectedBrush") as Brush ?? Brushes.Transparent;
+        foreach (var button in new[] { GeneralNavButton, MailNavButton, ExtensionsNavButton, UpdatesNavButton })
+        {
+            button.Background = button == navButton ? selected : Brushes.Transparent;
+        }
+    }
+
+    private void LoadPicker(string hex)
+    {
+        var color = ThemeManager.ParseColor(hex);
+        HsvColor.FromRgb(color, out _hue, out _saturation, out _value);
+        _suppressPicker = true;
+        try
+        {
+            HueSlider.Value = _hue;
+        }
+        finally
+        {
+            _suppressPicker = false;
+        }
+
+        RenderPicker();
+    }
+
+    private void RenderPicker()
+    {
+        var color = HsvColor.ToRgb(_hue, _saturation, _value);
+        CurrentColorSwatch.Background = new SolidColorBrush(color);
+        HexColorBox.Text = HsvColor.ToHex(color).ToLowerInvariant();
+        SaturationBrightnessImage.Source = CreateSvBitmap(_hue);
+        Canvas.SetLeft(SvCursor, (_saturation * SaturationBrightnessImage.Width) - 6);
+        Canvas.SetTop(SvCursor, ((1 - _value) * SaturationBrightnessImage.Height) - 6);
+        Canvas.SetLeft(HueCursor, (_hue / 360.0 * 256) - 7);
+    }
+
+    private void ApplyCurrentColor()
+    {
+        if (_selectedAccountId is not Guid id)
+        {
+            return;
+        }
+
+        var hex = HsvColor.ToHex(HsvColor.ToRgb(_hue, _saturation, _value));
+        _owner.AccountStore.SetColor(id, hex);
+        RenderPicker();
+        StatusText.Text = "Account color updated.";
+    }
+
+    private void OnHueSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_suppressPicker)
+        {
+            return;
+        }
+
+        _hue = HueSlider.Value;
+        ApplyCurrentColor();
+    }
+
+    private void OnSvMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _draggingSv = true;
+        SaturationBrightnessCanvas.CaptureMouse();
+        UpdateSvFromMouse(e.GetPosition(SaturationBrightnessCanvas));
+    }
+
+    private void OnSvMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_draggingSv)
+        {
+            UpdateSvFromMouse(e.GetPosition(SaturationBrightnessCanvas));
+        }
+    }
+
+    private void OnSvMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        _draggingSv = false;
+        SaturationBrightnessCanvas.ReleaseMouseCapture();
+    }
+
+    private void UpdateSvFromMouse(Point point)
+    {
+        _saturation = Math.Clamp(point.X / SaturationBrightnessImage.Width, 0, 1);
+        _value = 1 - Math.Clamp(point.Y / SaturationBrightnessImage.Height, 0, 1);
+        ApplyCurrentColor();
+    }
+
+    private void OnHexColorLostFocus(object sender, RoutedEventArgs e) => ApplyHexField();
+
+    private void OnHexColorKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ApplyHexField();
+        }
+    }
+
+    private void ApplyHexField()
+    {
+        if (!HsvColor.TryParseHex(HexColorBox.Text, out var color))
+        {
+            RenderPicker();
+            return;
+        }
+
+        HsvColor.FromRgb(color, out _hue, out _saturation, out _value);
+        _suppressPicker = true;
+        try
+        {
+            HueSlider.Value = _hue;
+        }
+        finally
+        {
+            _suppressPicker = false;
+        }
+
+        ApplyCurrentColor();
+    }
+
+    private void OnPresetSwatchClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string hex })
+        {
+            LoadPicker(hex);
+            ApplyCurrentColor();
+        }
     }
 
     private async void OnMarkdownClick(object sender, RoutedEventArgs e)
@@ -132,21 +292,67 @@ public partial class SettingsWindow : Window
 
     private async void OnRemoveAccountClick(object sender, RoutedEventArgs e)
     {
-        await _owner.RemoveSelectedAccountAsync().ConfigureAwait(true);
+        if (_selectedAccountId is not Guid id)
+        {
+            return;
+        }
+
+        await _owner.RemoveAccountFromUiAsync(id).ConfigureAwait(true);
         RefreshAccounts();
+        if (_owner.AccountStore.SelectedAccountId is Guid next)
+        {
+            ShowAccount(next);
+        }
+        else
+        {
+            ShowGeneral();
+        }
     }
 
-    private void OnExtensionsClick(object sender, RoutedEventArgs e)
-    {
-        _owner.OpenExtensions();
-    }
+    private void OnExtensionsClick(object sender, RoutedEventArgs e) => _owner.OpenExtensions();
 
-    private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e)
-    {
+    private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e) =>
         await _owner.CheckForUpdatesFromUiAsync().ConfigureAwait(true);
-    }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
-    private sealed record AccountColorItem(Guid Id, string DisplayName, string Color, IReadOnlyList<string> Palette);
+    private static WriteableBitmap CreateSvBitmap(double hue)
+    {
+        const int width = 256;
+        const int height = 140;
+        var bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        var pixels = new byte[width * height * 4];
+        for (var y = 0; y < height; y++)
+        {
+            var value = 1 - (y / (double)(height - 1));
+            for (var x = 0; x < width; x++)
+            {
+                var saturation = x / (double)(width - 1);
+                var color = HsvColor.ToRgb(hue, saturation, value);
+                var index = ((y * width) + x) * 4;
+                pixels[index] = color.B;
+                pixels[index + 1] = color.G;
+                pixels[index + 2] = color.R;
+                pixels[index + 3] = 255;
+            }
+        }
+
+        bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+        return bitmap;
+    }
+
+    private static LinearGradientBrush CreateHueBrush()
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+        brush.GradientStops.Add(new GradientStop(Colors.Red, 0));
+        brush.GradientStops.Add(new GradientStop(Colors.Yellow, 0.17));
+        brush.GradientStops.Add(new GradientStop(Colors.Lime, 0.33));
+        brush.GradientStops.Add(new GradientStop(Colors.Cyan, 0.5));
+        brush.GradientStops.Add(new GradientStop(Colors.Blue, 0.67));
+        brush.GradientStops.Add(new GradientStop(Colors.Magenta, 0.83));
+        brush.GradientStops.Add(new GradientStop(Colors.Red, 1));
+        return brush;
+    }
+
+    private sealed record AccountNavItem(Guid Id, string DisplayName, string Color, Brush NavBrush);
 }

@@ -81,6 +81,12 @@ public sealed class AccountStore
                             account.DisplayName = "Account";
                         }
 
+                        if (!string.IsNullOrWhiteSpace(account.Email))
+                        {
+                            account.Email = account.Email.Trim();
+                            account.DisplayName = account.Email;
+                        }
+
                         if (string.IsNullOrWhiteSpace(account.Color))
                         {
                             account.Color = NextColor();
@@ -177,6 +183,33 @@ public sealed class AccountStore
         _selectedAccountId = id;
         Save();
         RaiseChanged();
+    }
+
+    public bool SetEmail(Guid id, string email)
+    {
+        var account = _accounts.FirstOrDefault(item => item.Id == id);
+        if (account is null)
+        {
+            throw new InvalidOperationException($"Account {id} was not found.");
+        }
+
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return false;
+        }
+
+        var normalized = email.Trim();
+        if (string.Equals(account.Email, normalized, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(account.DisplayName, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        account.Email = normalized;
+        account.DisplayName = normalized;
+        Save();
+        RaiseChanged();
+        return true;
     }
 
     public void SetColor(Guid id, string color)

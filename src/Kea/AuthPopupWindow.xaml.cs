@@ -5,12 +5,14 @@ namespace Kea;
 
 public partial class AuthPopupWindow : Window
 {
+    private CoreWebView2? _core;
+
     public AuthPopupWindow()
     {
         InitializeComponent();
     }
 
-    public CoreWebView2? Core => Browser.CoreWebView2;
+    public CoreWebView2? Core => _core;
 
     public async Task InitializeAsync(CoreWebView2Environment environment)
     {
@@ -22,19 +24,21 @@ public partial class AuthPopupWindow : Window
             throw new InvalidOperationException("WebView2 popup failed to initialize.");
         }
 
-        Browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-        Browser.CoreWebView2.Settings.AreDevToolsEnabled = true;
-        Browser.CoreWebView2.Settings.IsStatusBarEnabled = false;
-        Browser.CoreWebView2.WindowCloseRequested += OnWindowCloseRequested;
-        Browser.CoreWebView2.DocumentTitleChanged += OnDocumentTitleChanged;
+        _core = Browser.CoreWebView2;
+        _core.Settings.AreDefaultContextMenusEnabled = true;
+        _core.Settings.AreDevToolsEnabled = true;
+        _core.Settings.IsStatusBarEnabled = false;
+        _core.WindowCloseRequested += OnWindowCloseRequested;
+        _core.DocumentTitleChanged += OnDocumentTitleChanged;
     }
 
     protected override void OnClosed(EventArgs e)
     {
-        if (Browser.CoreWebView2 is not null)
+        if (_core is not null)
         {
-            Browser.CoreWebView2.WindowCloseRequested -= OnWindowCloseRequested;
-            Browser.CoreWebView2.DocumentTitleChanged -= OnDocumentTitleChanged;
+            _core.WindowCloseRequested -= OnWindowCloseRequested;
+            _core.DocumentTitleChanged -= OnDocumentTitleChanged;
+            _core = null;
         }
 
         Browser.Dispose();
@@ -45,12 +49,12 @@ public partial class AuthPopupWindow : Window
 
     private void OnDocumentTitleChanged(object? sender, object e)
     {
-        if (Browser.CoreWebView2 is null)
+        if (_core is null)
         {
             return;
         }
 
-        var title = Browser.CoreWebView2.DocumentTitle;
+        var title = _core.DocumentTitle;
         Title = string.IsNullOrWhiteSpace(title) ? "Kea" : title;
     }
 }

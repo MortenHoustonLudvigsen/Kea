@@ -1,5 +1,5 @@
 #define MyAppName "Kea"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Kea"
 #define MyAppExeName "Kea.exe"
 #define MyAppId "{{8E6C2B41-7F3A-4D9E-9C18-6B4A1F0E7D52}"

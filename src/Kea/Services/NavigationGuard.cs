@@ -241,12 +241,9 @@ public sealed class NavigationGuard
         var deferral = e.GetDeferral();
         try
         {
-            if (TryRequestWorkspaceSwitch(sender, e.Uri))
-            {
-                e.Handled = true;
-                return;
-            }
-
+            // New-tab Gmail, Calendar, and Google sign-in links stay in a new
+            // Kea window on the same account profile. Same-tab hops still switch
+            // Mail and Calendar in the current window.
             if (IsAllowedInApp(e.Uri) && sender is CoreWebView2 opener)
             {
                 var popup = await RequestPopupAsync(opener, e).ConfigureAwait(true);

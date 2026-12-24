@@ -43,7 +43,7 @@ In PowerShell:
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Kea'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'Kea.exe'
-Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/download/v1.0.2/Kea.exe' -OutFile $exe
+Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/download/v1.0.3/Kea.exe' -OutFile $exe
 Start-Process $exe
 ```
 
@@ -70,7 +70,7 @@ The compiled setup file is `dist/KeaSetup.exe`. Pushing a `v*` tag runs `.github
 
 Kea checks [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) at startup and from **Check for updates** in Settings or the tray menu. If a newer release includes `Kea.exe`, Kea offers to download and install it. Installing downloads the new `Kea.exe`, closes Kea, replaces the running program file, and starts the new one. User data stays in `%LOCALAPPDATA%\Kea`. If you decline the offer, Kea leaves the current program in place. Installed copies read that feed without a GitHub login, so the repository and its releases need to be public.
 
-On first launch Kea creates a default account and opens Gmail. The colored header is the window title bar: drag it to move the window, and use minimize, maximize, and close on the right. Use **Mail** and **Calendar** in the header to switch between Gmail and Google Calendar for the selected account. Account avatars, add account, and Settings sit on the right side of the header. The header uses the selected account color. Settings also has light and dark mode, account colors, Markdown, remove account, extensions, and check for updates. Each account uses an isolated WebView2 profile under `%LOCALAPPDATA%\Kea\Profiles\<accountId>`, so cookies and sign-in stay separate. Mail and Calendar for the same account share that profile. Account metadata is stored in `%LOCALAPPDATA%\Kea\accounts.json`.
+On first launch Kea creates a default account and opens Gmail. The colored 48px header is the window title bar: drag it to move the window, and use minimize, maximize, and close on the right. Unmaximized windows have rounded corners and no extra white border. Maximized windows stay square. Use **Mail** and **Calendar** in the header to switch between Gmail and Google Calendar for the selected account. Account avatars, add account, and Settings sit on the right side of the header. Each avatar shows the first letter of that account email. The header uses the selected account color. After sign-in, Kea reads the email address from Gmail or Calendar and uses that address as the account name. Settings has a left nav and a right pane: accounts listed by email, an account color picker, Markdown, remove account, extensions, check for updates, and the Kea version. Gmail and Calendar keep the appearance Google draws. Each account uses an isolated WebView2 profile under `%LOCALAPPDATA%\Kea\Profiles\<accountId>`, so cookies and sign-in stay separate. Mail and Calendar for the same account share that profile. Account metadata is stored in `%LOCALAPPDATA%\Kea\accounts.json`.
 
 Sign-in stays on Google’s pages inside WebView2. Kea never sees the password. Kea uses the default WebView2/Edge user agent.
 
@@ -78,7 +78,7 @@ Sign-in stays on Google’s pages inside WebView2. Kea never sees the password. 
 
 Closing the window hides Kea to the tray. Use the tray menu to open or exit. A second launch restores the existing instance.
 
-Gmail and Google Calendar stay in the account view, along with Google sign-in hops. Other `http(s)` links, including Docs, Drive, Chat, and Meet, open in the default browser.
+Gmail and Google Calendar stay in the account view, along with Google sign-in hops. A link that opens a new tab and stays on Gmail, Calendar, or Google sign-in opens a new Kea window on the same account profile. Other `http(s)` links, including Docs, Drive, Chat, and Meet, open in the default browser.
 
 Kea grants WebView2 notification permission for Gmail and Calendar, then forwards those web notifications as native Windows toasts. Clicking a toast restores Kea and the account that produced it.
 

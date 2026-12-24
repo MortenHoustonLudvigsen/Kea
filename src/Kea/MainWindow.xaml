@@ -16,10 +16,10 @@
         PreviewKeyDown="OnPreviewKeyDown"
         StateChanged="OnWindowStateChanged">
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="64"
+        <WindowChrome CaptionHeight="48"
                       ResizeBorderThickness="6"
                       GlassFrameThickness="0"
-                      CornerRadius="0"
+                      CornerRadius="8"
                       UseAeroCaptionButtons="False" />
     </WindowChrome.WindowChrome>
     <Window.Resources>
@@ -32,7 +32,7 @@
             <Setter Property="Margin" Value="0,0,6,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FontSize" Value="14" />
-            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="MinHeight" Value="28" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -55,15 +55,15 @@
             </Setter>
         </Style>
         <Style x:Key="HeaderIconButtonStyle" TargetType="Button" BasedOn="{StaticResource HeaderButtonStyle}">
-            <Setter Property="Width" Value="36" />
-            <Setter Property="Height" Value="36" />
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="FontSize" Value="20" />
+            <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style x:Key="CaptionButtonStyle" TargetType="Button" BasedOn="{StaticResource HeaderButtonStyle}">
             <Setter Property="Width" Value="46" />
-            <Setter Property="Height" Value="32" />
+            <Setter Property="Height" Value="48" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="Margin" Value="0" />
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
@@ -93,11 +93,13 @@
         </Style>
     </Window.Resources>
     <Border x:Name="WindowFrame"
-            BorderBrush="{DynamicResource BorderBrushMuted}"
-            BorderThickness="1">
+            BorderThickness="0"
+            CornerRadius="8"
+            ClipToBounds="True"
+            Background="{DynamicResource WindowBackgroundBrush}">
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="64" />
+            <RowDefinition Height="48" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
@@ -105,7 +107,7 @@
         <Border x:Name="HeaderBar"
                 Grid.Row="0"
                 Background="#4C8BF5"
-                Padding="12,0">
+                Padding="8,0,0,0">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left"
                             Orientation="Horizontal"
@@ -137,8 +139,8 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Width="34"
-                                        Height="34"
+                                <Button Width="28"
+                                        Height="28"
                                         Margin="0,0,6,0"
                                         Padding="0"
                                         Cursor="Hand"
@@ -150,9 +152,9 @@
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">
                                             <Border x:Name="AvatarBorder"
-                                                    Width="34"
-                                                    Height="34"
-                                                    CornerRadius="17"
+                                                    Width="28"
+                                                    Height="28"
+                                                    CornerRadius="14"
                                                     BorderThickness="2"
                                                     BorderBrush="Transparent"
                                                     Background="{Binding Color, Converter={StaticResource HexColorConverter}}">
@@ -181,9 +183,12 @@
                             WindowChrome.IsHitTestVisibleInChrome="True"
                             Click="OnAddAccountClick" />
                     <Button x:Name="SettingsButton"
-                            Content="⚙"
+                            Content="&#xE713;"
                             Style="{StaticResource HeaderIconButtonStyle}"
-                            Margin="0,0,10,0"
+                            FontFamily="Segoe MDL2 Assets"
+                            FontSize="16"
+                            FontWeight="Normal"
+                            Margin="0,0,8,0"
                             ToolTip="Settings"
                             AutomationProperties.Name="Settings"
                             WindowChrome.IsHitTestVisibleInChrome="True"
