@@ -561,6 +561,16 @@ public partial class MainWindow : Window
                 popup.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             }
 
+            // A blank new window can still become a Teams meeting. Keep it
+            // hidden until the first real navigation is known not to be Teams.
+            var deferReveal = IsBlankPopupUri(e.Request.Uri);
+            if (deferReveal)
+            {
+                popup.Opacity = 0;
+                popup.ShowInTaskbar = false;
+                popup.ShowActivated = false;
+            }
+
             popup.Show();
             await popup.InitializeAsync(e.Opener.Environment).ConfigureAwait(true);
 
@@ -579,14 +589,14 @@ public partial class MainWindow : Window
                 _notificationBridge.Attach(popupCore, account);
             }
 
-            popup.Closed += (_, _) =>
-            {
-                _navigationGuard.Detach(popupCore);
-                _downloadBridge.Detach(popupCore);
-                _notificationBridge.Detach(popupCore);
-                _popups.Remove(popup);
-            };
+            popup.Closing += (_, _) => DetachPopup(popupCore);
+            popup.Closed += (_, _) => _popups.Remove(popup);
             _popups.Add(popup);
+            if (deferReveal)
+            {
+                RevealPopupWhenSafe(popup, popupCore);
+            }
+
             e.SetPopup(popup.Core);
         }
         catch (Exception)
@@ -650,13 +660,8 @@ public partial class MainWindow : Window
             _navigationGuard.Attach(popupCore);
             _downloadBridge.Attach(popupCore);
             _notificationBridge.Attach(popupCore, account);
-            popup.Closed += (_, _) =>
-            {
-                _navigationGuard.Detach(popupCore);
-                _downloadBridge.Detach(popupCore);
-                _notificationBridge.Detach(popupCore);
-                _popups.Remove(popup);
-            };
+            popup.Closing += (_, _) => DetachPopup(popupCore);
+            popup.Closed += (_, _) => _popups.Remove(popup);
             _popups.Add(popup);
             popupCore.Navigate(url);
         }
@@ -834,9 +839,9 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
+            NavigationGuard.OpenExternal(e.Uri);
             var popup = _popups.FirstOrDefault(item => item.Core == e.Core);
             popup?.Close();
-            NavigationGuard.OpenExternal(e.Uri);
         });
     }
 
@@ -1050,6 +1055,56 @@ public partial class MainWindow : Window
 
         _views.Clear();
         _visibleAccountId = null;
+    }
+
+    private void DetachPopup(CoreWebView2 popupCore)
+    {
+        _navigationGuard.Detach(popupCore);
+        _downloadBridge.Detach(popupCore);
+        _notificationBridge.Detach(popupCore);
+    }
+
+    private static bool IsBlankPopupUri(string? uri) =>
+        string.IsNullOrWhiteSpace(uri) ||
+        uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase);
+
+    private void RevealPopupWhenSafe(AuthPopupWindow popup, CoreWebView2 popupCore)
+    {
+        void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
+        {
+            if (IsBlankPopupUri(args.Uri) || NavigationGuard.IsTeamsMeetingLink(args.Uri))
+            {
+                return;
+            }
+
+            popupCore.NavigationStarting -= OnNavigationStarting;
+            RevealPopup(popup);
+        }
+
+        popupCore.NavigationStarting += OnNavigationStarting;
+        popup.Closing += (_, _) =>
+        {
+            try
+            {
+                popupCore.NavigationStarting -= OnNavigationStarting;
+            }
+            catch (Exception)
+            {
+                // The popup WebView can already be disposed when its window closes.
+            }
+        };
+    }
+
+    private static void RevealPopup(AuthPopupWindow popup)
+    {
+        if (!popup.IsVisible)
+        {
+            return;
+        }
+
+        popup.Opacity = 1;
+        popup.ShowInTaskbar = true;
+        popup.Activate();
     }
 
     private void DisposeView(WebView2 webView, bool detachMarkdown)

@@ -101,9 +101,17 @@ public sealed class NavigationGuard
     public void Detach(CoreWebView2 core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        core.NavigationStarting -= OnNavigationStarting;
-        core.NewWindowRequested -= OnNewWindowRequested;
-        core.NavigationCompleted -= OnNavigationCompleted;
+        try
+        {
+            core.NavigationStarting -= OnNavigationStarting;
+            core.NewWindowRequested -= OnNewWindowRequested;
+            core.NavigationCompleted -= OnNavigationCompleted;
+        }
+        catch (Exception)
+        {
+            // The popup WebView can already be disposed when its window closes.
+        }
+
         _pendingExternal.TryRemove(core, out _);
         _downloadCores.TryRemove(core, out _);
     }
@@ -227,7 +235,7 @@ public sealed class NavigationGuard
             return;
         }
 
-        if (TryOpenTeamsMeeting(uri))
+        if (TryGetTeamsMeetingUri(uri, out var meetingUri) && TryOpenTeamsMeeting(meetingUri))
         {
             return;
         }
@@ -253,9 +261,71 @@ public sealed class NavigationGuard
     }
 
     internal static bool IsTeamsMeetingLink(string? uriString) =>
-        Uri.TryCreate(uriString, UriKind.Absolute, out var uri) && IsTeamsMeetingLink(uri);
+        Uri.TryCreate(uriString, UriKind.Absolute, out var uri) && TryGetTeamsMeetingUri(uri, out _);
 
-    internal static bool IsTeamsMeetingLink(Uri uri)
+    internal static bool IsTeamsMeetingLink(Uri uri) =>
+        TryGetTeamsMeetingUri(uri, out _);
+
+    private static bool TryGetTeamsMeetingUri(Uri uri, out Uri meetingUri)
+    {
+        if (TryUnwrapGoogleRedirect(uri, out var redirected) &&
+            IsDirectTeamsMeetingLink(redirected))
+        {
+            meetingUri = redirected;
+            return true;
+        }
+
+        if (IsDirectTeamsMeetingLink(uri))
+        {
+            meetingUri = uri;
+            return true;
+        }
+
+        meetingUri = uri;
+        return false;
+    }
+
+    private static bool TryUnwrapGoogleRedirect(Uri uri, out Uri redirected)
+    {
+        redirected = uri;
+        if (!uri.Host.Equals("google.com", StringComparison.OrdinalIgnoreCase) &&
+            !uri.Host.Equals("www.google.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!uri.AbsolutePath.Equals("/url", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var query = uri.Query.TrimStart('?');
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length != 2)
+            {
+                continue;
+            }
+
+            if (!pair[0].Equals("q", StringComparison.OrdinalIgnoreCase) &&
+                !pair[0].Equals("url", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var target = Uri.UnescapeDataString(pair[1].Replace('+', ' '));
+            if (Uri.TryCreate(target, UriKind.Absolute, out var parsed))
+            {
+                redirected = parsed;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDirectTeamsMeetingLink(Uri uri)
     {
         if (uri.Scheme.Equals("msteams", StringComparison.OrdinalIgnoreCase) ||
             uri.Scheme.Equals("ms-teams", StringComparison.OrdinalIgnoreCase))
@@ -289,7 +359,7 @@ public sealed class NavigationGuard
 
     private static bool TryOpenTeamsMeeting(Uri uri)
     {
-        if (!IsTeamsMeetingLink(uri) || !IsTeamsProtocolRegistered())
+        if (!IsDirectTeamsMeetingLink(uri) || !IsTeamsProtocolRegistered())
         {
             return false;
         }
@@ -355,6 +425,23 @@ public sealed class NavigationGuard
             return;
         }
 
+        if (IsTeamsMeetingLink(e.Uri))
+        {
+            e.Cancel = true;
+            if (sender is CoreWebView2 meetingCore && ExternalNavigationRequested is not null)
+            {
+                ExternalNavigationRequested.Invoke(
+                    this,
+                    new ExternalNavigationEventArgs(meetingCore, e.Uri));
+            }
+            else
+            {
+                OpenExternal(e.Uri);
+            }
+
+            return;
+        }
+
         if (IsAllowedInApp(e.Uri))
         {
             if (sender is CoreWebView2 allowedCore)
@@ -387,6 +474,13 @@ public sealed class NavigationGuard
             // from Gmail opens Calendar in that new Kea window. Other http(s)
             // windows stay in Kea until WebView2 reports whether the response
             // is a download.
+            if (IsTeamsMeetingLink(e.Uri))
+            {
+                e.Handled = true;
+                OpenExternal(e.Uri);
+                return;
+            }
+
             if (sender is CoreWebView2 opener && CanOpenInKeaWindow(e.Uri))
             {
                 var popup = await RequestPopupAsync(opener, e).ConfigureAwait(true);
