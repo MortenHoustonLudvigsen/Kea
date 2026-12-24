@@ -3,13 +3,14 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Kea.Services;
 
 /// <summary>
-/// Checks GitHub Releases for a newer Kea installer and downloads it on request.
+/// Checks GitHub Releases for a newer Kea.exe and applies it on request.
 /// </summary>
 public sealed class UpdateChecker
 {
@@ -18,6 +19,8 @@ public sealed class UpdateChecker
 
     public const string ReleasesPageUrl =
         "https://github.com/MortenHoustonLudvigsen/Kea/releases";
+
+    public const string ReleaseAssetName = "Kea.exe";
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -29,7 +32,7 @@ public sealed class UpdateChecker
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             return UpdateCheckResult.Unavailable(
-                "Kea could not read the GitHub release feed. Publish a public release with KeaSetup.exe, then try again.");
+                "Kea could not read the GitHub release feed. Publish a public release with Kea.exe, then try again.");
         }
 
         if (!response.IsSuccessStatusCode)
@@ -51,14 +54,14 @@ public sealed class UpdateChecker
             return UpdateCheckResult.Unavailable($"The latest GitHub release tag '{release.TagName}' is not a version number.");
         }
 
-        var installer = release.Assets?.FirstOrDefault(asset =>
-            asset.Name.Equals("KeaSetup.exe", StringComparison.OrdinalIgnoreCase));
+        var asset = release.Assets?.FirstOrDefault(item =>
+            item.Name.Equals(ReleaseAssetName, StringComparison.OrdinalIgnoreCase));
 
         var info = new UpdateInfo(
             latest,
             release.TagName,
             string.IsNullOrWhiteSpace(release.HtmlUrl) ? ReleasesPageUrl : release.HtmlUrl,
-            installer?.BrowserDownloadUrl);
+            asset?.BrowserDownloadUrl);
 
         if (latest <= CurrentVersion)
         {
@@ -68,24 +71,24 @@ public sealed class UpdateChecker
         return UpdateCheckResult.Available(info);
     }
 
-    public async Task<string> DownloadInstallerAsync(
+    public async Task<string> DownloadUpdateAsync(
         UpdateInfo update,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(update);
-        if (string.IsNullOrWhiteSpace(update.InstallerUrl))
+        if (string.IsNullOrWhiteSpace(update.DownloadUrl))
         {
-            throw new InvalidOperationException("The latest release does not include KeaSetup.exe.");
+            throw new InvalidOperationException("The latest release does not include Kea.exe.");
         }
 
         progress?.Report("Downloading update…");
-        using var response = await Http.GetAsync(update.InstallerUrl, cancellationToken).ConfigureAwait(false);
+        using var response = await Http.GetAsync(update.DownloadUrl, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         var folder = Path.Combine(Path.GetTempPath(), "Kea", "updates");
         Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, "KeaSetup.exe");
+        var path = Path.Combine(folder, $"Kea-{update.Version}.exe");
 
         await using (var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
         await using (var output = File.Create(path))
@@ -96,20 +99,49 @@ public sealed class UpdateChecker
         if (!LooksLikeWindowsExecutable(path))
         {
             File.Delete(path);
-            throw new InvalidOperationException("The downloaded update was not a Windows installer.");
+            throw new InvalidOperationException("The downloaded update was not a Windows program.");
         }
 
         return path;
     }
 
-    public static void LaunchInstaller(string installerPath)
+    public static void StartReplaceAndRestart(string downloadedExePath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(installerPath);
-        Process.Start(new ProcessStartInfo
+        ArgumentException.ThrowIfNullOrWhiteSpace(downloadedExePath);
+        if (!File.Exists(downloadedExePath))
         {
-            FileName = installerPath,
-            UseShellExecute = true
-        });
+            throw new FileNotFoundException("The downloaded update was not found.", downloadedExePath);
+        }
+
+        var targetPath = GetRunningExecutablePath();
+        var sourcePath = Path.GetFullPath(downloadedExePath);
+        if (string.Equals(sourcePath, targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The downloaded update is already the running Kea.exe.");
+        }
+
+        var helperFolder = Path.Combine(Path.GetTempPath(), "Kea", "updates");
+        Directory.CreateDirectory(helperFolder);
+        var helperPath = Path.Combine(helperFolder, $"apply-update-{Environment.ProcessId}.cmd");
+        File.WriteAllText(helperPath, ReplaceHelperScript, Encoding.ASCII);
+
+        var start = new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        start.ArgumentList.Add("/c");
+        start.ArgumentList.Add(helperPath);
+        start.ArgumentList.Add(targetPath);
+        start.ArgumentList.Add(sourcePath);
+        start.ArgumentList.Add(Environment.ProcessId.ToString());
+
+        if (Process.Start(start) is null)
+        {
+            throw new InvalidOperationException("Kea could not start the update helper.");
+        }
     }
 
     public static void OpenReleasePage(string? url = null)
@@ -144,6 +176,22 @@ public sealed class UpdateChecker
         return Version.TryParse(text, out version!);
     }
 
+    internal static string GetRunningExecutablePath()
+    {
+        var path = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            throw new InvalidOperationException("Kea could not find the running program file.");
+        }
+
+        if (!string.Equals(Path.GetFileName(path), ReleaseAssetName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Kea can install an update only when it is running from Kea.exe.");
+        }
+
+        return Path.GetFullPath(path);
+    }
+
     private static Version ReadCurrentVersion()
     {
         var assembly = Assembly.GetExecutingAssembly();
@@ -166,12 +214,49 @@ public sealed class UpdateChecker
     {
         var client = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            Timeout = TimeSpan.FromMinutes(10)
         };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Kea", ReadCurrentVersion().ToString()));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
     }
+
+    // Waits for this Kea process to exit, replaces the running exe, then starts the new one.
+    // User data stays in %LOCALAPPDATA%\Kea because only the program file is replaced.
+    private const string ReplaceHelperScript =
+        """
+        @echo off
+        setlocal EnableExtensions
+        set "TARGET=%~1"
+        set "SOURCE=%~2"
+        set "WAITPID=%~3"
+        set /a TRIES=0
+
+        :wait
+        tasklist /NH /FI "PID eq %WAITPID%" | find /I "Kea.exe" >nul
+        if not errorlevel 1 (
+          timeout /t 1 /nobreak >nul
+          goto wait
+        )
+
+        :copy
+        set /a TRIES+=1
+        copy /Y "%SOURCE%" "%TARGET%" >nul
+        if errorlevel 1 (
+          if %TRIES% LSS 45 (
+            timeout /t 1 /nobreak >nul
+            goto copy
+          )
+          start "" "%TARGET%"
+          goto cleanup
+        )
+
+        start "" "%TARGET%"
+
+        :cleanup
+        del /F /Q "%SOURCE%" >nul 2>&1
+        del /F /Q "%~f0" >nul 2>&1
+        """;
 
     private sealed class GitHubRelease
     {
@@ -197,12 +282,12 @@ public sealed class UpdateChecker
 
 public sealed class UpdateInfo
 {
-    public UpdateInfo(Version version, string tag, string releaseUrl, string? installerUrl)
+    public UpdateInfo(Version version, string tag, string releaseUrl, string? downloadUrl)
     {
         Version = version;
         Tag = tag;
         ReleaseUrl = releaseUrl;
-        InstallerUrl = installerUrl;
+        DownloadUrl = downloadUrl;
     }
 
     public Version Version { get; }
@@ -211,7 +296,7 @@ public sealed class UpdateInfo
 
     public string ReleaseUrl { get; }
 
-    public string? InstallerUrl { get; }
+    public string? DownloadUrl { get; }
 }
 
 public sealed class UpdateCheckResult

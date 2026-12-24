@@ -1,5 +1,5 @@
 #define MyAppName "Kea"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppPublisher "Kea"
 #define MyAppExeName "Kea.exe"
 #define MyAppId "{{8E6C2B41-7F3A-4D9E-9C18-6B4A1F0E7D52}"
@@ -48,6 +48,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  WebView2BootstrapperUrl = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  WebView2BootstrapperName = 'MicrosoftEdgeWebview2Setup.exe';
+  WebView2DownloadPage = 'https://developer.microsoft.com/microsoft-edge/webview2/';
+
 function WebView2Version: String;
 begin
   Result := '';
@@ -60,17 +65,57 @@ begin
   Result := '';
 end;
 
-function InitializeSetup: Boolean;
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  Bootstrapper: String;
+  BootstrapperSize: Integer;
 begin
-  Result := True;
+  Result := '';
+  if WebView2Version <> '' then
+    Exit;
+
+  if not WizardSilent then
+    WizardForm.StatusLabel.Caption := 'Downloading the Microsoft Edge WebView2 Runtime...';
+  try
+    DownloadTemporaryFile(WebView2BootstrapperUrl, WebView2BootstrapperName, '', nil);
+  except
+    Result :=
+      'Kea could not download the Microsoft Edge WebView2 Runtime installer.' + #13#10 + #13#10 +
+      GetExceptionMessage + #13#10 + #13#10 +
+      'Check the internet connection and run setup again, or install WebView2 from:' + #13#10 +
+      WebView2DownloadPage;
+    Exit;
+  end;
+
+  Bootstrapper := ExpandConstant('{tmp}\' + WebView2BootstrapperName);
+  if (not FileExists(Bootstrapper)) or (not FileSize(Bootstrapper, BootstrapperSize)) or (BootstrapperSize <= 0) then
+  begin
+    Result :=
+      'Kea downloaded the WebView2 Runtime installer, but the file is missing or empty.' + #13#10 + #13#10 +
+      'Run setup again, or install WebView2 from:' + #13#10 +
+      WebView2DownloadPage;
+    Exit;
+  end;
+
+  if not WizardSilent then
+    WizardForm.StatusLabel.Caption := 'Installing the Microsoft Edge WebView2 Runtime...';
+  if not Exec(Bootstrapper, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Result :=
+      'Kea could not start the Microsoft Edge WebView2 Runtime installer.' + #13#10 + #13#10 +
+      'Install WebView2 from:' + #13#10 +
+      WebView2DownloadPage;
+    Exit;
+  end;
+
   if WebView2Version = '' then
   begin
-    MsgBox(
-      'Kea needs the Microsoft Edge WebView2 Runtime, and it is not installed on this PC.' + #13#10 + #13#10 +
-      'Install the Evergreen WebView2 Runtime from:' + #13#10 +
-      'https://developer.microsoft.com/microsoft-edge/webview2/' + #13#10 + #13#10 +
-      'Then run this installer again. Kea does not bundle the WebView2 Runtime.',
-      mbError, MB_OK);
-    Result := False;
+    Result :=
+      'Kea could not install the Microsoft Edge WebView2 Runtime.' + #13#10 + #13#10 +
+      'The WebView2 installer exited with code ' + IntToStr(ResultCode) + '.' + #13#10 + #13#10 +
+      'Install WebView2 from:' + #13#10 +
+      WebView2DownloadPage + #13#10 + #13#10 +
+      'Then run Kea setup again.';
   end;
 end;

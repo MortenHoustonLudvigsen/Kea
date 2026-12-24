@@ -9,7 +9,7 @@ v1 covers email and calendar only. It does not include Docs, Sheets, Drive, Chat
 - Windows 10 or later
 - [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Evergreen)
 
-A published `Kea.exe` is self-contained and does not need a separate .NET install. The WebView2 Evergreen Runtime is still required and is not bundled.
+A published `Kea.exe` is self-contained and does not need a separate .NET install. The WebView2 Evergreen Runtime is still required. Setup installs it from Microsoft when it is missing. The runtime is not bundled in `KeaSetup.exe`.
 
 To build from source you need the .NET 10 SDK (`net10.0-windows`). This repo pins SDK 10.0.302 via `global.json`. A framework-dependent `dotnet run` also needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
 
@@ -33,13 +33,29 @@ dotnet publish src/Kea/Kea.csproj -c Release -r win-x64 --self-contained true -o
 
 The shipped artifact is `publish/win-x64/Kea.exe`. User data stays in `%LOCALAPPDATA%\Kea`.
 
+## Command-line install
+
+`Kea.exe` is a self-contained app. This path does not use an installer. The WebView2 Evergreen Runtime must already be installed. User data goes in `%LOCALAPPDATA%\Kea`.
+
+In PowerShell:
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\Kea'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$exe = Join-Path $dir 'Kea.exe'
+Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/download/v1.0.1/Kea.exe' -OutFile $exe
+Start-Process $exe
+```
+
+That downloads `Kea.exe` into `%LOCALAPPDATA%\Programs\Kea` and starts it.
+
 ## Install
 
-The normal Windows setup package is `KeaSetup.exe`. Download it from the [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) page for this repository.
+Download `Kea.exe` from the [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) page for this repository. An optional Windows setup package, `KeaSetup.exe`, is still built locally.
 
 The installer is per-user. It copies `Kea.exe` to `%LOCALAPPDATA%\Programs\Kea`, adds a Start menu shortcut, and registers Kea in Apps and Features. Uninstall removes the program files and shortcuts. It leaves `%LOCALAPPDATA%\Kea` in place so accounts, profiles, and extension settings stay on disk.
 
-Kea still needs the WebView2 Evergreen Runtime. The installer does not bundle that runtime. If WebView2 is missing, setup stops and says so.
+Kea still needs the WebView2 Evergreen Runtime. The installer does not bundle that runtime. Setup checks the Microsoft Edge Update registry keys for an installed Evergreen Runtime. If the runtime is already present, setup leaves it in place. If it is missing, setup downloads and runs Microsoft's official Evergreen bootstrapper, then continues only if the runtime is present. If the download or install fails, setup stops with a message.
 
 Build the installer locally after publishing:
 
@@ -52,7 +68,7 @@ The compiled setup file is `dist/KeaSetup.exe`. Pushing a `v*` tag runs `.github
 
 ## Updates
 
-Kea checks [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) at startup and from **Check for updates** in the left rail or tray menu. If a newer release includes `KeaSetup.exe`, Kea offers to download and start that installer. Installed copies read that feed without a GitHub login, so the repository and its releases need to be public.
+Kea checks [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) at startup and from **Check for updates** in the left rail or tray menu. If a newer release includes `Kea.exe`, Kea offers to download and install it. Installing downloads the new `Kea.exe`, closes Kea, replaces the running program file, and starts the new one. User data stays in `%LOCALAPPDATA%\Kea`. If you decline the offer, Kea leaves the current program in place. Installed copies read that feed without a GitHub login, so the repository and its releases need to be public.
 
 On first launch Kea creates a default account and opens Gmail. Use **Mail** and **Calendar** in the left rail to switch between Gmail and Google Calendar for the selected account. Each account uses an isolated WebView2 profile under `%LOCALAPPDATA%\Kea\Profiles\<accountId>`, so cookies and sign-in stay separate. Mail and Calendar for the same account share that profile. Account metadata is stored in `%LOCALAPPDATA%\Kea\accounts.json`.
 

@@ -357,7 +357,7 @@ public partial class MainWindow : Window
         RestoreFromTray();
         var choice = MessageBox.Show(
             this,
-            $"Kea {update.Version} is available. You are running {_updateChecker.CurrentVersion}. Install the update now?",
+            $"Kea {update.Version} is available. You are running {_updateChecker.CurrentVersion}. Download and install the update now?",
             "Kea update",
             MessageBoxButton.YesNo,
             MessageBoxImage.Information);
@@ -368,11 +368,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(update.InstallerUrl))
+        if (string.IsNullOrWhiteSpace(update.DownloadUrl))
         {
             var open = MessageBox.Show(
                 this,
-                "The latest release does not include KeaSetup.exe. Open the GitHub Releases page?",
+                "The latest release does not include Kea.exe. Open the GitHub Releases page?",
                 "Kea update",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
@@ -387,9 +387,9 @@ public partial class MainWindow : Window
         try
         {
             HintText.Text = "Downloading update…";
-            var installerPath = await _updateChecker.DownloadInstallerAsync(update).ConfigureAwait(true);
-            HintText.Text = "Starting the installer…";
-            UpdateChecker.LaunchInstaller(installerPath);
+            var downloadedPath = await _updateChecker.DownloadUpdateAsync(update).ConfigureAwait(true);
+            HintText.Text = "Installing update…";
+            UpdateChecker.StartReplaceAndRestart(downloadedPath);
             RequestExit();
         }
         catch (Exception ex)
