@@ -96,7 +96,7 @@ public sealed class AccountStore
                     }
 
                     _selectedAccountId = document.SelectedAccountId;
-                    _selectedWorkspace = document.SelectedWorkspace;
+                    _selectedWorkspace = WorkspaceKind.Mail;
                 }
             }
             catch (JsonException)

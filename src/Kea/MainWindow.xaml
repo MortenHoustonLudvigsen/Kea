@@ -109,22 +109,6 @@
                 Background="#4C8BF5"
                 Padding="8,0,0,0">
             <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Left"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <Button x:Name="MailButton"
-                            Content="Mail"
-                            Style="{StaticResource HeaderButtonStyle}"
-                            WindowChrome.IsHitTestVisibleInChrome="True"
-                            Click="OnMailClick" />
-                    <Button x:Name="CalendarButton"
-                            Content="Calendar"
-                            Style="{StaticResource HeaderButtonStyle}"
-                            Margin="0"
-                            WindowChrome.IsHitTestVisibleInChrome="True"
-                            Click="OnCalendarClick" />
-                </StackPanel>
-
                 <StackPanel DockPanel.Dock="Right"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
@@ -176,12 +160,39 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <Button x:Name="AddAccountButton"
-                            Content="+"
-                            Style="{StaticResource HeaderIconButtonStyle}"
+                            Width="28"
+                            Height="28"
+                            Margin="0,0,6,0"
+                            Padding="0"
+                            Cursor="Hand"
                             ToolTip="Add account"
                             AutomationProperties.Name="Add account"
                             WindowChrome.IsHitTestVisibleInChrome="True"
-                            Click="OnAddAccountClick" />
+                            Click="OnAddAccountClick">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="AddAccountBorder"
+                                        Width="28"
+                                        Height="28"
+                                        CornerRadius="14"
+                                        BorderThickness="2"
+                                        BorderBrush="Transparent"
+                                        Background="#33FFFFFF">
+                                    <TextBlock Text="+"
+                                               Foreground="White"
+                                               FontWeight="SemiBold"
+                                               FontSize="16"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="AddAccountBorder" Property="Background" Value="#55FFFFFF" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
                     <Button x:Name="SettingsButton"
                             Content="&#xE713;"
                             Style="{StaticResource HeaderIconButtonStyle}"

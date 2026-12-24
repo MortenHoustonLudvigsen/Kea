@@ -282,9 +282,10 @@ public sealed class NavigationGuard
         try
         {
             // New-tab Gmail, Calendar, and Google sign-in links stay in a new
-            // Kea window on the same account profile. Same-tab hops still switch
-            // Mail and Calendar in the current window. Other http(s) windows stay
-            // in Kea until WebView2 reports whether the response is a download.
+            // Kea window on the same account profile. A same-tab Calendar hop
+            // from Gmail opens Calendar in that new Kea window. Other http(s)
+            // windows stay in Kea until WebView2 reports whether the response
+            // is a download.
             if (sender is CoreWebView2 opener && CanOpenInKeaWindow(e.Uri))
             {
                 var popup = await RequestPopupAsync(opener, e).ConfigureAwait(true);

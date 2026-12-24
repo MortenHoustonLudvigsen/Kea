@@ -91,7 +91,7 @@ public partial class MainWindow : Window
 
     public ExtensionLoader ExtensionLoader => _extensionLoader;
 
-    public bool IsMailWorkspace => _visibleWorkspace == WorkspaceKind.Mail;
+    public bool IsMailWorkspace => true;
 
     /// <summary>The WebView currently shown for the selected account and workspace, if initialized.</summary>
     public WebView2? ActiveWebView =>
@@ -99,7 +99,7 @@ public partial class MainWindow : Window
 
     public async Task ShowAccountAsync(Guid accountId)
     {
-        await ShowAccountAsync(accountId, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+        await ShowAccountAsync(accountId, WorkspaceKind.Mail).ConfigureAwait(true);
     }
 
     public async Task ShowAccountAsync(Guid accountId, WorkspaceKind workspace)
@@ -115,13 +115,17 @@ public partial class MainWindow : Window
             AccountStore.Select(accountId);
         }
 
-        if (AccountStore.SelectedWorkspace != workspace)
+        if (AccountStore.SelectedWorkspace != WorkspaceKind.Mail)
         {
-            AccountStore.SelectWorkspace(workspace);
+            AccountStore.SelectWorkspace(WorkspaceKind.Mail);
         }
 
-        await EnsureVisibleAccountAsync(account, workspace).ConfigureAwait(true);
+        await EnsureVisibleAccountAsync(account, WorkspaceKind.Mail).ConfigureAwait(true);
         RefreshAccountList();
+        if (workspace == WorkspaceKind.Calendar)
+        {
+            await OpenCalendarWindowAsync(account.Id, ProfileHost.CalendarUrl).ConfigureAwait(true);
+        }
     }
 
     public void RestoreFromTray()
@@ -186,11 +190,9 @@ public partial class MainWindow : Window
         _extensionLoader.Load();
         RefreshAccountList();
         ApplyHeaderChrome();
-        UpdateWorkspaceButtons();
-
         if (AccountStore.SelectedAccount is Account selected)
         {
-            await EnsureVisibleAccountAsync(selected, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+            await EnsureVisibleAccountAsync(selected, WorkspaceKind.Mail).ConfigureAwait(true);
         }
 
         _ = CheckForUpdatesAsync(manual: false);
@@ -245,7 +247,7 @@ public partial class MainWindow : Window
             AccountStore.Select(account.Id);
         }
 
-        await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+        await EnsureVisibleAccountAsync(account, WorkspaceKind.Mail).ConfigureAwait(true);
     }
 
     public void OpenExtensions()
@@ -266,7 +268,7 @@ public partial class MainWindow : Window
     public async Task AddAccountFromUiAsync()
     {
         var account = AccountStore.Add();
-        await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+        await EnsureVisibleAccountAsync(account, WorkspaceKind.Mail).ConfigureAwait(true);
     }
 
     public async Task RemoveAccountFromUiAsync(Guid accountId)
@@ -316,23 +318,7 @@ public partial class MainWindow : Window
 
         if (AccountStore.SelectedAccount is Account next)
         {
-            await EnsureVisibleAccountAsync(next, AccountStore.SelectedWorkspace).ConfigureAwait(true);
-        }
-    }
-
-    private async void OnMailClick(object sender, RoutedEventArgs e)
-    {
-        if (AccountStore.SelectedAccount is Account account)
-        {
-            await ShowAccountAsync(account.Id, WorkspaceKind.Mail).ConfigureAwait(true);
-        }
-    }
-
-    private async void OnCalendarClick(object sender, RoutedEventArgs e)
-    {
-        if (AccountStore.SelectedAccount is Account account)
-        {
-            await ShowAccountAsync(account.Id, WorkspaceKind.Calendar).ConfigureAwait(true);
+            await EnsureVisibleAccountAsync(next, WorkspaceKind.Mail).ConfigureAwait(true);
         }
     }
 
@@ -545,6 +531,13 @@ public partial class MainWindow : Window
                 Owner = this
             };
             ApplyPopupFeatures(popup, e.Request.WindowFeatures);
+            if (NavigationGuard.WorkspaceForUri(e.Request.Uri) == WorkspaceKind.Calendar)
+            {
+                popup.Width = 1100;
+                popup.Height = 800;
+                popup.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+
             popup.Show();
             await popup.InitializeAsync(e.Opener.Environment).ConfigureAwait(true);
 
@@ -576,6 +569,77 @@ public partial class MainWindow : Window
         catch (Exception)
         {
             e.SetPopup(null);
+        }
+    }
+
+    private async Task OpenCalendarWindowAsync(Guid accountId, string? uri)
+    {
+        var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == accountId)
+            ?? AccountStore.SelectedAccount;
+        if (account is null)
+        {
+            return;
+        }
+
+        var url = string.IsNullOrWhiteSpace(uri) ||
+                  !Uri.TryCreate(uri, UriKind.Absolute, out _)
+            ? ProfileHost.CalendarUrl
+            : uri;
+
+        foreach (var existing in _popups)
+        {
+            if (existing.Core is not CoreWebView2 existingCore ||
+                ProfileHost.TryGetEnvironment(account.Id) != existingCore.Environment ||
+                NavigationGuard.WorkspaceForUri(existingCore.Source) != WorkspaceKind.Calendar)
+            {
+                continue;
+            }
+
+            if (!string.Equals(existingCore.Source, url, StringComparison.OrdinalIgnoreCase))
+            {
+                existingCore.Navigate(url);
+            }
+
+            existing.Activate();
+            return;
+        }
+
+        var popup = new AuthPopupWindow
+        {
+            Owner = this,
+            Width = 1100,
+            Height = 800,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        popup.Show();
+
+        try
+        {
+            var environment = await ProfileHost.GetOrCreateEnvironmentAsync(account.Id).ConfigureAwait(true);
+            await popup.InitializeAsync(environment).ConfigureAwait(true);
+            if (popup.Core is null)
+            {
+                popup.Close();
+                return;
+            }
+
+            var popupCore = popup.Core;
+            _navigationGuard.Attach(popupCore);
+            _downloadBridge.Attach(popupCore);
+            _notificationBridge.Attach(popupCore, account);
+            popup.Closed += (_, _) =>
+            {
+                _navigationGuard.Detach(popupCore);
+                _downloadBridge.Detach(popupCore);
+                _notificationBridge.Detach(popupCore);
+                _popups.Remove(popup);
+            };
+            _popups.Add(popup);
+            popupCore.Navigate(url);
+        }
+        catch (Exception)
+        {
+            popup.Close();
         }
     }
 
@@ -668,10 +732,27 @@ public partial class MainWindow : Window
             return;
         }
 
-        await Dispatcher.InvokeAsync(() => ShowAccountAsync(accountId.Value, e.Workspace)).Task.Unwrap().ConfigureAwait(true);
+        if (e.Workspace == WorkspaceKind.Calendar)
+        {
+            await Dispatcher.InvokeAsync(() => OpenCalendarWindowAsync(accountId.Value, e.Uri)).Task.Unwrap().ConfigureAwait(true);
+            return;
+        }
+
+        if (_popups.Any(popup => popup.Core == e.Core))
+        {
+            if (!string.IsNullOrWhiteSpace(e.Uri) &&
+                !string.Equals(e.Core.Source, e.Uri, StringComparison.OrdinalIgnoreCase))
+            {
+                e.Core.Navigate(e.Uri);
+            }
+
+            return;
+        }
+
+        await Dispatcher.InvokeAsync(() => ShowAccountAsync(accountId.Value, WorkspaceKind.Mail)).Task.Unwrap().ConfigureAwait(true);
 
         if (!string.IsNullOrWhiteSpace(e.Uri) &&
-            GetView(accountId.Value, e.Workspace)?.CoreWebView2 is CoreWebView2 target &&
+            GetView(accountId.Value, WorkspaceKind.Mail)?.CoreWebView2 is CoreWebView2 target &&
             !string.Equals(target.Source, e.Uri, StringComparison.OrdinalIgnoreCase))
         {
             target.Navigate(e.Uri);
@@ -683,7 +764,11 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(async () =>
         {
             RestoreFromTray();
-            await ShowAccountAsync(e.AccountId, e.Workspace).ConfigureAwait(true);
+            await ShowAccountAsync(e.AccountId, WorkspaceKind.Mail).ConfigureAwait(true);
+            if (e.Workspace == WorkspaceKind.Calendar)
+            {
+                await OpenCalendarWindowAsync(e.AccountId, ProfileHost.CalendarUrl).ConfigureAwait(true);
+            }
         });
     }
 
@@ -739,7 +824,8 @@ public partial class MainWindow : Window
 
     private async Task EnsureVisibleAccountAsync(Account account, WorkspaceKind workspace)
     {
-        ShowStatus(workspace == WorkspaceKind.Calendar ? "Loading Calendar…" : "Loading Gmail…");
+        workspace = WorkspaceKind.Mail;
+        ShowStatus("Loading Gmail…");
 
         try
         {
@@ -759,7 +845,6 @@ public partial class MainWindow : Window
                 ? $"Kea — {account.AccountName} — Calendar"
                 : $"Kea — {account.AccountName} — Gmail";
             ApplyHeaderChrome();
-            UpdateWorkspaceButtons();
             WatchVisibleNavigation(webView);
             if (webView.CoreWebView2 is CoreWebView2 core)
             {
@@ -957,21 +1042,11 @@ public partial class MainWindow : Window
         return AccountStore.SelectedAccount;
     }
 
-    private void UpdateWorkspaceButtons()
-    {
-        var selected = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
-        MailButton.Background = _visibleWorkspace == WorkspaceKind.Mail ? selected : Brushes.Transparent;
-        CalendarButton.Background = _visibleWorkspace == WorkspaceKind.Calendar ? selected : Brushes.Transparent;
-    }
-
     private void ApplyHeaderChrome()
     {
         var color = ThemeManager.ParseColor(AccountStore.SelectedAccount?.Color);
         HeaderBar.Background = new SolidColorBrush(color);
         var foreground = ThemeManager.ForegroundFor(color);
-        MailButton.Foreground = foreground;
-        CalendarButton.Foreground = foreground;
-        AddAccountButton.Foreground = foreground;
         SettingsButton.Foreground = foreground;
         MinimizeButton.Foreground = foreground;
         MaximizeButton.Foreground = foreground;
