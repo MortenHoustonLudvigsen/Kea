@@ -61,6 +61,7 @@ public partial class SettingsWindow : Window
         VersionText.Text = version;
         VersionDetailText.Text = version;
         StartWithWindowsCheck.IsChecked = _owner.Settings.StartWithWindows;
+        ReverseConversationsSwitch.IsChecked = _owner.Settings.ReverseConversations;
         RefreshAccounts();
         ShowGeneral();
     }
@@ -99,7 +100,11 @@ public partial class SettingsWindow : Window
 
     private void OnMailNavClick(object sender, RoutedEventArgs e) => ShowPane(MailPane, MailNavButton);
 
-    private void OnExtensionsNavClick(object sender, RoutedEventArgs e) => ShowPane(ExtensionsPane, ExtensionsNavButton);
+    private void OnExtensionsNavClick(object sender, RoutedEventArgs e)
+    {
+        ReverseConversationsSwitch.IsChecked = _owner.Settings.ReverseConversations;
+        ShowPane(ExtensionsPane, ExtensionsNavButton);
+    }
 
     private void OnUpdatesNavClick(object sender, RoutedEventArgs e) => ShowPane(UpdatesPane, UpdatesNavButton);
 
@@ -327,6 +332,15 @@ public partial class SettingsWindow : Window
         var enabled = StartWithWindowsCheck.IsChecked == true;
         _owner.Settings.SetStartWithWindows(enabled);
         MailAppRegistration.SetStartWithWindows(enabled);
+    }
+
+    private async void OnReverseConversationsClick(object sender, RoutedEventArgs e)
+    {
+        var enabled = ReverseConversationsSwitch.IsChecked == true;
+        await _owner.SetReverseConversationsAsync(enabled).ConfigureAwait(true);
+        StatusText.Text = enabled
+            ? "Gmail reverse conversation is on."
+            : "Gmail reverse conversation is off.";
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();

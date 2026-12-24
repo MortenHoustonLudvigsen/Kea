@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private readonly NotificationBridge _notificationBridge = new();
     private readonly DownloadBridge _downloadBridge;
     private readonly MarkdownComposer _markdownComposer = new();
+    private readonly ReverseConversations _reverseConversations;
     private readonly ExtensionLoader _extensionLoader = new();
     private readonly UpdateChecker _updateChecker = new();
     private readonly WinForms.NotifyIcon _trayIcon;
@@ -67,6 +68,7 @@ public partial class MainWindow : Window
         AccountStore = accountStore ?? throw new ArgumentNullException(nameof(accountStore));
         ProfileHost = profileHost ?? throw new ArgumentNullException(nameof(profileHost));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _reverseConversations = new ReverseConversations(_settings);
         ProfileHost.AreBrowserExtensionsEnabled = true;
         _resizeGrips = new WindowResizeGrips(this);
         _zoomSync = new ZoomSync(_settings);
@@ -174,6 +176,8 @@ public partial class MainWindow : Window
     public NotificationBridge NotificationBridge => _notificationBridge;
 
     public MarkdownComposer MarkdownComposer => _markdownComposer;
+
+    public ReverseConversations ReverseConversations => _reverseConversations;
 
     public ExtensionLoader ExtensionLoader => _extensionLoader;
 
@@ -374,6 +378,9 @@ public partial class MainWindow : Window
     public Task CheckForUpdatesFromUiAsync() => CheckForUpdatesAsync(manual: true);
 
     public Task ToggleMarkdownAsync() => ToggleMarkdownCoreAsync();
+
+    public Task SetReverseConversationsAsync(bool enabled) =>
+        _reverseConversations.SetEnabledAsync(enabled, MailCores());
 
     public Task RemoveSelectedAccountAsync() => RemoveSelectedAccountCoreAsync();
 
@@ -1125,6 +1132,7 @@ public partial class MainWindow : Window
         if (workspace == WorkspaceKind.Mail)
         {
             await _markdownComposer.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
+            await _reverseConversations.AttachAsync(webView.CoreWebView2).ConfigureAwait(true);
         }
 
         webView.CoreWebView2.NavigationCompleted += OnAccountViewNavigationCompleted;
@@ -1340,11 +1348,23 @@ public partial class MainWindow : Window
             if (detachMarkdown)
             {
                 _markdownComposer.Detach(webView.CoreWebView2);
+                _reverseConversations.Detach(webView.CoreWebView2);
             }
         }
 
         WebViewHost.Children.Remove(webView);
         webView.Dispose();
+    }
+
+    private IEnumerable<CoreWebView2> MailCores()
+    {
+        foreach (var views in _views.Values)
+        {
+            if (views.Mail.CoreWebView2 is CoreWebView2 core)
+            {
+                yield return core;
+            }
+        }
     }
 
     private WebView2? GetView(Guid accountId, WorkspaceKind workspace)
