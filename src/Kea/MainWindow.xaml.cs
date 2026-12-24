@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private string? _pendingUpdatePath;
     private bool _updateOfferReady;
     private readonly DispatcherTimer _shapeTimer;
+    private readonly DispatcherTimer _footerTimer;
     private readonly List<AuthPopupWindow> _popups = [];
     private bool _exitRequested;
     private bool _suppressSelection;
@@ -65,6 +66,11 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromMilliseconds(200)
         };
         _shapeTimer.Tick += OnShapeTimerTick;
+        _footerTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(6)
+        };
+        _footerTimer.Tick += OnFooterTimerTick;
         ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
@@ -218,6 +224,8 @@ public partial class MainWindow : Window
         _updateTimer.Tick -= OnUpdateTimerTick;
         _shapeTimer.Stop();
         _shapeTimer.Tick -= OnShapeTimerTick;
+        _footerTimer.Stop();
+        _footerTimer.Tick -= OnFooterTimerTick;
         _trayIcon.Dispose();
         _resizeGrips.Dispose();
         base.OnClosed(e);
@@ -415,13 +423,13 @@ public partial class MainWindow : Window
                     _updateChecker.PruneDownloadedUpdates();
                     if (manual)
                     {
-                        SetUpdateFooter($"Kea {_updateChecker.CurrentVersion} is up to date.", clickable: false);
+                        SetUpdateFooter($"Kea {_updateChecker.CurrentVersion} is up to date.", clickable: false, sticky: false);
                     }
                     break;
                 default:
                     if (manual)
                     {
-                        SetUpdateFooter(result.Message ?? "Kea could not check for updates.", clickable: false);
+                        SetUpdateFooter(result.Message ?? "Kea could not check for updates.", clickable: false, sticky: false);
                     }
                     break;
             }
@@ -430,7 +438,7 @@ public partial class MainWindow : Window
         {
             if (manual)
             {
-                SetUpdateFooter("Kea could not check for updates.", clickable: false);
+                SetUpdateFooter("Kea could not check for updates.", clickable: false, sticky: false);
             }
         }
         finally
@@ -445,7 +453,7 @@ public partial class MainWindow : Window
         {
             if (manual)
             {
-                SetUpdateFooter("The latest release does not include Kea.exe.", clickable: false);
+                SetUpdateFooter("The latest release does not include Kea.exe.", clickable: false, sticky: false);
             }
 
             return;
@@ -461,7 +469,7 @@ public partial class MainWindow : Window
             }
             catch (Exception)
             {
-                SetUpdateFooter("The update could not be downloaded.", clickable: false);
+                SetUpdateFooter("The update could not be downloaded.", clickable: false, sticky: false);
                 return;
             }
         }
@@ -497,19 +505,43 @@ public partial class MainWindow : Window
         }
         catch (Exception)
         {
-            SetUpdateFooter("The update could not be installed.", clickable: false);
+            SetUpdateFooter("The update could not be installed.", clickable: false, sticky: false);
         }
     }
 
-    private void SetUpdateFooter(string message, bool clickable)
+    private void SetUpdateFooter(string message, bool clickable, bool sticky = true)
     {
+        _footerTimer.Stop();
         _updateOfferReady = clickable;
         UpdateFooterText.Text = message;
         UpdateFooter.Cursor = clickable ? Cursors.Hand : Cursors.Arrow;
-        UpdateFooter.Visibility = Visibility.Visible;
+        UpdateFooter.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
         UpdateFooter.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, message);
+        if (!sticky && UpdateFooter.Visibility == Visibility.Visible)
+        {
+            _footerTimer.Start();
+        }
+
         QueueWindowShape();
     }
+
+    private void HideUpdateFooter()
+    {
+        _footerTimer.Stop();
+        if (!string.IsNullOrWhiteSpace(_pendingUpdatePath) && _installPromptVersion is not null)
+        {
+            SetUpdateFooter($"Kea {_installPromptVersion} is ready to install.", clickable: true);
+            return;
+        }
+
+        _updateOfferReady = false;
+        UpdateFooterText.Text = string.Empty;
+        UpdateFooter.Visibility = Visibility.Collapsed;
+        UpdateFooter.Cursor = Cursors.Arrow;
+        QueueWindowShape();
+    }
+
+    private void OnFooterTimerTick(object? sender, EventArgs e) => HideUpdateFooter();
 
     private async void OnPopupRequested(object? sender, PopupRequestedEventArgs e)
     {
@@ -1041,6 +1073,9 @@ public partial class MainWindow : Window
         MinimizeButton.Foreground = foreground;
         MaximizeButton.Foreground = foreground;
         CloseButton.Foreground = foreground;
+        UpdateFooter.Background = new SolidColorBrush(color);
+        FooterBrand.Foreground = foreground;
+        UpdateFooterText.Foreground = foreground;
     }
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
@@ -1095,8 +1130,13 @@ public partial class MainWindow : Window
 
     private void SetHint(string? message)
     {
-        HintText.Text = message ?? string.Empty;
-        HintText.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            HideUpdateFooter();
+            return;
+        }
+
+        SetUpdateFooter(message, clickable: false, sticky: false);
     }
 
     private sealed record AccountHeaderItem(Guid Id, string DisplayName, string Color, bool IsSelected)

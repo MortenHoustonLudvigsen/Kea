@@ -100,7 +100,6 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -230,15 +229,7 @@
             </DockPanel>
         </Border>
 
-        <TextBlock x:Name="HintText"
-                   Grid.Row="1"
-                   Margin="12,6"
-                   TextWrapping="Wrap"
-                   Foreground="{DynamicResource TextMutedBrush}"
-                   FontSize="11"
-                   Visibility="Collapsed" />
-
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="1">
             <Grid x:Name="WebViewHost" />
             <Border x:Name="StatusOverlay"
                     Background="{DynamicResource OverlayBrush}"
@@ -252,19 +243,28 @@
         </Grid>
 
         <Border x:Name="UpdateFooter"
-                Grid.Row="3"
+                Grid.Row="2"
                 Visibility="Collapsed"
-                Background="{DynamicResource PanelBrush}"
-                BorderBrush="{DynamicResource BorderBrushMuted}"
-                BorderThickness="0,1,0,0"
+                Background="#4C8BF5"
                 Padding="12,8"
                 MouseLeftButtonUp="OnUpdateFooterClick"
-                AutomationProperties.Name="Update status">
-            <TextBlock x:Name="UpdateFooterText"
-                       VerticalAlignment="Center"
-                       TextWrapping="Wrap"
-                       Foreground="{DynamicResource TextPrimaryBrush}"
-                       Text="Kea is ready to install." />
+                AutomationProperties.Name="Kea status">
+            <Grid>
+                <TextBlock x:Name="FooterBrand"
+                           Text="Kea"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Left"
+                           VerticalAlignment="Center"
+                           Foreground="White" />
+                <TextBlock x:Name="UpdateFooterText"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Margin="48,0"
+                           Foreground="White"
+                           Text="" />
+            </Grid>
         </Border>
     </Grid>
     </Border>
