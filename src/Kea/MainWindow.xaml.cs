@@ -1229,6 +1229,17 @@ public partial class MainWindow : Window
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
+    private void OnHeaderIconMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        Close();
+    }
+
     private void SetHint(string? message)
     {
         if (string.IsNullOrWhiteSpace(message))
