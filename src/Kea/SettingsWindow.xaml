@@ -147,6 +147,20 @@
                                Margin="0,0,0,8" />
                     <TextBlock x:Name="VersionDetailText"
                                Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock Text="Default email app"
+                               FontWeight="SemiBold"
+                               Margin="0,20,0,8" />
+                    <TextBlock Text="Windows asks you to choose the default. Kea appears in that list after it has started once."
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,0,0,8" />
+                    <Button Content="Set Kea as default email app"
+                            Style="{StaticResource ActionButtonStyle}"
+                            Click="OnDefaultMailClick" />
+                    <CheckBox x:Name="StartWithWindowsCheck"
+                              Content="Start Kea when Windows starts"
+                              Margin="0,16,0,0"
+                              Click="OnStartWithWindowsClick" />
                 </StackPanel>
 
                 <StackPanel x:Name="AccountPane" Visibility="Collapsed">

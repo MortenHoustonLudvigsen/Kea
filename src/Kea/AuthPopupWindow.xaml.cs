@@ -1,5 +1,6 @@
 using System.Windows;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace Kea;
 
@@ -13,6 +14,8 @@ public partial class AuthPopupWindow : Window
     }
 
     public CoreWebView2? Core => _core;
+
+    public WebView2 BrowserView => Browser;
 
     public async Task InitializeAsync(CoreWebView2Environment environment)
     {
