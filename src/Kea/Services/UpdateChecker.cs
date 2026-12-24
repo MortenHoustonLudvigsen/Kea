@@ -103,6 +103,7 @@ public sealed class UpdateChecker
         }
 
         File.Move(partialPath, path, overwrite: true);
+        PruneDownloadedUpdates(path);
         return path;
     }
 
@@ -110,11 +111,48 @@ public sealed class UpdateChecker
     {
         ArgumentNullException.ThrowIfNull(update);
         var path = GetDownloadPath(update);
-        return File.Exists(path) && LooksLikeWindowsExecutable(path) ? path : null;
+        if (!File.Exists(path) || !LooksLikeWindowsExecutable(path))
+        {
+            return null;
+        }
+
+        PruneDownloadedUpdates(path);
+        return path;
     }
 
+    public void PruneDownloadedUpdates(string? keepPath = null)
+    {
+        var folder = GetUpdateFolder();
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+
+        var keepFullPath = string.IsNullOrWhiteSpace(keepPath) ? null : Path.GetFullPath(keepPath);
+        foreach (var file in Directory.EnumerateFiles(folder, "Kea-*.exe*"))
+        {
+            if (keepFullPath is not null &&
+                string.Equals(Path.GetFullPath(file), keepFullPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Delete(file);
+            }
+            catch (Exception)
+            {
+                // A locked leftover can be removed on the next check.
+            }
+        }
+    }
+
+    private static string GetUpdateFolder() =>
+        Path.Combine(Path.GetTempPath(), "Kea", "updates");
+
     private static string GetDownloadPath(UpdateInfo update) =>
-        Path.Combine(Path.GetTempPath(), "Kea", "updates", $"Kea-{update.Version}.exe");
+        Path.Combine(GetUpdateFolder(), $"Kea-{update.Version}.exe");
 
     public static void StartReplaceAndRestart(string downloadedExePath)
     {
@@ -263,9 +301,10 @@ public sealed class UpdateChecker
         )
 
         start "" "%TARGET%"
+        del /F /Q "%SOURCE%" >nul 2>&1
+        goto cleanup
 
         :cleanup
-        del /F /Q "%SOURCE%" >nul 2>&1
         del /F /Q "%~f0" >nul 2>&1
         """;
 

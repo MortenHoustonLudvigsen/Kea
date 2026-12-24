@@ -385,6 +385,7 @@ public partial class MainWindow : Window
                     await PrepareAndOfferUpdateAsync(update, manual).ConfigureAwait(true);
                     break;
                 case UpdateCheckStatus.Current:
+                    _updateChecker.PruneDownloadedUpdates();
                     if (manual)
                     {
                         SetHint($"Kea {_updateChecker.CurrentVersion} is up to date.");
