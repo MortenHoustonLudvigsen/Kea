@@ -246,14 +246,16 @@
                 Grid.Row="2"
                 Visibility="Collapsed"
                 Background="#4C8BF5"
-                Padding="12,8"
+                Height="28"
+                Padding="12,0"
                 MouseLeftButtonUp="OnUpdateFooterClick"
                 AutomationProperties.Name="Kea status">
             <TextBlock x:Name="UpdateFooterText"
-                       HorizontalAlignment="Center"
+                       HorizontalAlignment="Stretch"
                        VerticalAlignment="Center"
                        TextAlignment="Center"
-                       TextWrapping="Wrap"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
                        Foreground="White"
                        Text="" />
         </Border>
