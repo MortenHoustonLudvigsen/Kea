@@ -60,6 +60,7 @@ public partial class SettingsWindow : Window
         var version = $"Kea {new UpdateChecker().CurrentVersion}";
         VersionText.Text = version;
         VersionDetailText.Text = version;
+        StartWithWindowsCheck.IsChecked = _owner.Settings.StartWithWindows;
         RefreshAccounts();
         ShowGeneral();
     }
@@ -313,6 +314,20 @@ public partial class SettingsWindow : Window
 
     private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e) =>
         await _owner.CheckForUpdatesFromUiAsync().ConfigureAwait(true);
+
+    private void OnDefaultMailClick(object sender, RoutedEventArgs e)
+    {
+        MailAppRegistration.Apply(_owner.Settings);
+        MailAppRegistration.OpenDefaultAppsSettings();
+        StatusText.Text = "Choose Kea as the default email app in Windows Settings.";
+    }
+
+    private void OnStartWithWindowsClick(object sender, RoutedEventArgs e)
+    {
+        var enabled = StartWithWindowsCheck.IsChecked == true;
+        _owner.Settings.SetStartWithWindows(enabled);
+        MailAppRegistration.SetStartWithWindows(enabled);
+    }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 

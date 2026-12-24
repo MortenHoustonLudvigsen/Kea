@@ -86,6 +86,8 @@ public sealed class NavigationGuard
 
     public event EventHandler<ExternalNavigationEventArgs>? ExternalNavigationRequested;
 
+    public event EventHandler<ExternalNavigationEventArgs>? LaunchLinkRequested;
+
     public void Attach(CoreWebView2 core)
     {
         ArgumentNullException.ThrowIfNull(core);
@@ -425,6 +427,12 @@ public sealed class NavigationGuard
             return;
         }
 
+        if (TryRequestLaunchLink(sender, e.Uri))
+        {
+            e.Cancel = true;
+            return;
+        }
+
         if (IsTeamsMeetingLink(e.Uri))
         {
             e.Cancel = true;
@@ -478,6 +486,12 @@ public sealed class NavigationGuard
             {
                 e.Handled = true;
                 OpenExternal(e.Uri);
+                return;
+            }
+
+            if (TryRequestLaunchLink(sender, e.Uri))
+            {
+                e.Handled = true;
                 return;
             }
 
@@ -621,6 +635,18 @@ public sealed class NavigationGuard
         return Uri.TryCreate(uriString, UriKind.Absolute, out var uri) &&
                (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
                 uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool TryRequestLaunchLink(object? sender, string? uriString)
+    {
+        if (sender is not CoreWebView2 core ||
+            (!LaunchRequest.IsMailto(uriString) && !LaunchRequest.IsCalendarLink(uriString)))
+        {
+            return false;
+        }
+
+        LaunchLinkRequested?.Invoke(this, new ExternalNavigationEventArgs(core, uriString));
+        return true;
     }
 
     private bool TryRequestWorkspaceSwitch(object? sender, string? uriString)

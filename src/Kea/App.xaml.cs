@@ -13,13 +13,21 @@ public partial class App : Application
     private EventWaitHandle? _activateEvent;
     private CancellationTokenSource? _activateCts;
     private bool _ownsMutex;
+    private LaunchRequest? _startupLaunch;
 
     public static App CurrentApp => (App)Current;
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        _startupLaunch = LaunchRequest.FromArguments(e.Args);
+
         if (!TryAcquireSingleInstance())
         {
+            if (_startupLaunch is not null)
+            {
+                LaunchRequest.WritePending(_startupLaunch);
+            }
+
             SignalExistingInstance();
             Shutdown();
             return;
@@ -30,9 +38,17 @@ public partial class App : Application
         ThemeManager.Apply();
         base.OnStartup(e);
 
-        var window = new MainWindow();
+        var settings = new SettingsStore();
+        settings.Load();
+        MailAppRegistration.Apply(settings);
+
+        var window = new MainWindow(new AccountStore(), new ProfileHost(), settings);
         MainWindow = window;
         window.Show();
+        if (_startupLaunch is not null)
+        {
+            window.QueueLaunch(_startupLaunch);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -61,6 +77,7 @@ public partial class App : Application
         if (MainWindow is MainWindow window)
         {
             window.RestoreFromTray();
+            window.HandlePendingLaunch();
         }
     }
 

@@ -15,6 +15,9 @@
         Icon="Assets/Kea.ico"
         PreviewKeyDown="OnPreviewKeyDown"
         StateChanged="OnWindowStateChanged">
+    <Window.TaskbarItemInfo>
+        <TaskbarItemInfo x:Name="TaskbarInfo" />
+    </Window.TaskbarItemInfo>
     <WindowChrome.WindowChrome>
         <WindowChrome CaptionHeight="48"
                       ResizeBorderThickness="6"

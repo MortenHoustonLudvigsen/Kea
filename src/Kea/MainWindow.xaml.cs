@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using Kea.Models;
@@ -41,22 +42,41 @@ public partial class MainWindow : Window
     private CoreWebView2? _watchedCore;
     private readonly HashSet<Guid> _avatarCaptures = [];
     private readonly WindowResizeGrips _resizeGrips;
+    private readonly SettingsStore _settings;
+    private readonly ZoomSync _zoomSync;
+    private readonly DispatcherTimer _placementTimer;
+    private readonly Dictionary<Guid, int> _unreadByAccount = [];
+    private LaunchRequest? _queuedLaunch;
+    private bool _readyForLaunch;
 
     public MainWindow()
-        : this(new AccountStore(), new ProfileHost())
+        : this(new AccountStore(), new ProfileHost(), LoadSettings())
     {
     }
 
     public MainWindow(AccountStore accountStore, ProfileHost profileHost)
+        : this(accountStore, profileHost, LoadSettings())
+    {
+    }
+
+    public MainWindow(AccountStore accountStore, ProfileHost profileHost, SettingsStore settings)
     {
         AccountStore = accountStore ?? throw new ArgumentNullException(nameof(accountStore));
         ProfileHost = profileHost ?? throw new ArgumentNullException(nameof(profileHost));
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         ProfileHost.AreBrowserExtensionsEnabled = true;
         _resizeGrips = new WindowResizeGrips(this);
+        _zoomSync = new ZoomSync(_settings);
 
         InitializeComponent();
+        WindowPlacementStore.Restore(this, _settings);
 
         _downloadBridge = new DownloadBridge(() => this);
+        _placementTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(400)
+        };
+        _placementTimer.Tick += OnPlacementTimerTick;
         _updateTimer = new DispatcherTimer
         {
             Interval = TimeSpan.FromHours(1)
@@ -78,14 +98,23 @@ public partial class MainWindow : Window
         _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested += OnPopupRequested;
         _navigationGuard.ExternalNavigationRequested += OnExternalNavigationRequested;
+        _navigationGuard.LaunchLinkRequested += OnLaunchLinkRequested;
         _notificationBridge.Activated += OnNotificationActivated;
         _downloadBridge.DownloadStarted += OnDownloadStarted;
         _downloadBridge.DownloadFinished += OnDownloadFinished;
         _markdownComposer.StatusChanged += OnMarkdownStatusChanged;
         Loaded += OnLoaded;
         SourceInitialized += OnSourceInitialized;
-        SizeChanged += (_, _) => QueueWindowShape();
-        LocationChanged += (_, _) => QueueWindowShape();
+        SizeChanged += (_, _) =>
+        {
+            QueueWindowShape();
+            QueuePlacementSave();
+        };
+        LocationChanged += (_, _) =>
+        {
+            QueueWindowShape();
+            QueuePlacementSave();
+        };
         IsVisibleChanged += (_, _) => _resizeGrips.Layout();
         Activated += (_, _) => _resizeGrips.Layout();
     }
@@ -134,6 +163,8 @@ public partial class MainWindow : Window
 
     /// <summary>Creates isolated WebView2 environments per account.</summary>
     public ProfileHost ProfileHost { get; }
+
+    public SettingsStore Settings => _settings;
 
     public NavigationGuard NavigationGuard => _navigationGuard;
 
@@ -208,10 +239,12 @@ public partial class MainWindow : Window
         if (!_exitRequested)
         {
             e.Cancel = true;
+            WindowPlacementStore.Save(this, _settings);
             Hide();
             return;
         }
 
+        WindowPlacementStore.Save(this, _settings);
         base.OnClosing(e);
     }
 
@@ -221,6 +254,7 @@ public partial class MainWindow : Window
         _navigationGuard.WorkspaceSwitchRequested -= OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested -= OnPopupRequested;
         _navigationGuard.ExternalNavigationRequested -= OnExternalNavigationRequested;
+        _navigationGuard.LaunchLinkRequested -= OnLaunchLinkRequested;
         _notificationBridge.Activated -= OnNotificationActivated;
         _downloadBridge.DownloadStarted -= OnDownloadStarted;
         _downloadBridge.DownloadFinished -= OnDownloadFinished;
@@ -235,6 +269,8 @@ public partial class MainWindow : Window
         _shapeTimer.Tick -= OnShapeTimerTick;
         _footerTimer.Stop();
         _footerTimer.Tick -= OnFooterTimerTick;
+        _placementTimer.Stop();
+        _placementTimer.Tick -= OnPlacementTimerTick;
         _trayIcon.Dispose();
         _resizeGrips.Dispose();
         base.OnClosed(e);
@@ -251,6 +287,17 @@ public partial class MainWindow : Window
         if (AccountStore.SelectedAccount is Account selected)
         {
             await EnsureVisibleAccountAsync(selected, WorkspaceKind.Mail).ConfigureAwait(true);
+        }
+
+        _readyForLaunch = true;
+        if (_queuedLaunch is null)
+        {
+            HandlePendingLaunch();
+        }
+
+        if (_queuedLaunch is LaunchRequest queued)
+        {
+            await HandleLaunchAsync(queued).ConfigureAwait(true);
         }
 
         _ = CheckForUpdatesAsync(manual: false);
@@ -597,7 +644,8 @@ public partial class MainWindow : Window
                 _notificationBridge.Attach(popupCore, account);
             }
 
-            popup.Closing += (_, _) => DetachPopup(popupCore);
+            _zoomSync.Attach(popup.BrowserView);
+            popup.Closing += (_, _) => DetachPopup(popup);
             popup.Closed += (_, _) => _popups.Remove(popup);
             _popups.Add(popup);
             if (deferReveal)
@@ -668,7 +716,8 @@ public partial class MainWindow : Window
             _navigationGuard.Attach(popupCore);
             _downloadBridge.Attach(popupCore);
             _notificationBridge.Attach(popupCore, account);
-            popup.Closing += (_, _) => DetachPopup(popupCore);
+            _zoomSync.Attach(popup.BrowserView);
+            popup.Closing += (_, _) => DetachPopup(popup);
             popup.Closed += (_, _) => _popups.Remove(popup);
             _popups.Add(popup);
             popupCore.Navigate(url);
@@ -853,6 +902,20 @@ public partial class MainWindow : Window
         });
     }
 
+    private void OnLaunchLinkRequested(object? sender, ExternalNavigationEventArgs e)
+    {
+        var request = LaunchRequest.FromArgument(e.Uri);
+        if (request is null)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(async () =>
+        {
+            await HandleLaunchAsync(request).ConfigureAwait(true);
+        });
+    }
+
     private void OnMarkdownStatusChanged(object? sender, string message)
     {
         Dispatcher.BeginInvoke(() => SetHint(message));
@@ -877,11 +940,10 @@ public partial class MainWindow : Window
             webView.Visibility = Visibility.Visible;
             _visibleAccountId = account.Id;
             _visibleWorkspace = workspace;
-            Title = workspace == WorkspaceKind.Calendar
-                ? $"Kea — {account.AccountName} — Calendar"
-                : $"Kea — {account.AccountName} — Gmail";
+            ApplyWindowTitle();
             ApplyHeaderChrome();
             WatchVisibleNavigation(webView);
+            _zoomSync.Apply(webView);
             if (webView.CoreWebView2 is CoreWebView2 core)
             {
                 _ = CaptureAccountIdentityAsync(core);
@@ -954,13 +1016,29 @@ public partial class MainWindow : Window
         }
 
         webView.CoreWebView2.NavigationCompleted += OnAccountViewNavigationCompleted;
+        if (workspace == WorkspaceKind.Mail)
+        {
+            webView.CoreWebView2.DocumentTitleChanged += OnMailTitleChanged;
+        }
+
+        _zoomSync.Attach(webView);
         ProfileHost.NavigateToWorkspace(webView, workspace);
         _resizeGrips.Layout();
     }
 
     private async void OnAccountViewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
-        if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
+        if (sender is not CoreWebView2 core)
+        {
+            return;
+        }
+
+        if (FindView(core) is WebView2 view)
+        {
+            _zoomSync.Apply(view);
+        }
+
+        if (IsLoadedSource(core.Source))
         {
             await CaptureAccountIdentityAsync(core).ConfigureAwait(true);
         }
@@ -995,9 +1073,7 @@ public partial class MainWindow : Window
         AccountStore.SetEmail(account.Id, email);
         if (AccountStore.SelectedAccountId == account.Id)
         {
-            Title = _visibleWorkspace == WorkspaceKind.Calendar
-                ? $"Kea — {email} — Calendar"
-                : $"Kea — {email} — Gmail";
+            ApplyWindowTitle();
         }
     }
 
@@ -1043,6 +1119,8 @@ public partial class MainWindow : Window
         DisposeView(views.Mail, detachMarkdown: true);
         DisposeView(views.Calendar, detachMarkdown: false);
         _extensionLoader.ForgetAccount(accountId);
+        _unreadByAccount.Remove(accountId);
+        ApplyUnreadChrome();
 
         if (_visibleAccountId == accountId)
         {
@@ -1065,8 +1143,14 @@ public partial class MainWindow : Window
         _visibleAccountId = null;
     }
 
-    private void DetachPopup(CoreWebView2 popupCore)
+    private void DetachPopup(AuthPopupWindow popup)
     {
+        _zoomSync.Detach(popup.BrowserView);
+        if (popup.Core is not CoreWebView2 popupCore)
+        {
+            return;
+        }
+
         _navigationGuard.Detach(popupCore);
         _downloadBridge.Detach(popupCore);
         _notificationBridge.Detach(popupCore);
@@ -1117,9 +1201,11 @@ public partial class MainWindow : Window
 
     private void DisposeView(WebView2 webView, bool detachMarkdown)
     {
+        _zoomSync.Detach(webView);
         if (webView.CoreWebView2 is not null)
         {
             webView.CoreWebView2.NavigationCompleted -= OnAccountViewNavigationCompleted;
+            webView.CoreWebView2.DocumentTitleChanged -= OnMailTitleChanged;
             _navigationGuard.Detach(webView.CoreWebView2);
             _downloadBridge.Detach(webView.CoreWebView2);
             _notificationBridge.Detach(webView.CoreWebView2);
@@ -1187,6 +1273,7 @@ public partial class MainWindow : Window
         MaximizeButton.ToolTip = maximized ? "Restore" : "Maximize";
         MaximizeButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, maximized ? "Restore" : "Maximize");
         ApplyWindowShape();
+        QueuePlacementSave();
     }
 
     private void ApplyWindowShape()
@@ -1336,6 +1423,206 @@ public partial class MainWindow : Window
     private void HideStatus()
     {
         StatusOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    public void QueueLaunch(LaunchRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        _queuedLaunch = request;
+        if (_readyForLaunch)
+        {
+            _ = HandleLaunchAsync(request);
+        }
+    }
+
+    public void HandlePendingLaunch()
+    {
+        var pending = LaunchRequest.TakePending();
+        if (pending is not null)
+        {
+            QueueLaunch(pending);
+        }
+    }
+
+    private async Task HandleLaunchAsync(LaunchRequest request)
+    {
+        RestoreFromTray();
+        if (!_readyForLaunch)
+        {
+            _queuedLaunch = request;
+            return;
+        }
+
+        _queuedLaunch = null;
+        if (request.Kind == LaunchRequestKind.Mailto)
+        {
+            await OpenMailtoAsync(request.Value).ConfigureAwait(true);
+            return;
+        }
+
+        await OpenCalendarLaunchAsync(request.Value).ConfigureAwait(true);
+    }
+
+    private async Task OpenMailtoAsync(string mailtoUri)
+    {
+        var account = AccountStore.SelectedAccount;
+        if (account is null)
+        {
+            return;
+        }
+
+        await ShowAccountAsync(account.Id, WorkspaceKind.Mail).ConfigureAwait(true);
+        if (GetView(account.Id, WorkspaceKind.Mail)?.CoreWebView2 is not CoreWebView2 core)
+        {
+            SetHint("Kea could not open a new message.");
+            return;
+        }
+
+        core.Navigate(MailtoCompose.ToGmailComposeUrl(mailtoUri, account.Email));
+    }
+
+    private async Task OpenCalendarLaunchAsync(string calendarValue)
+    {
+        var account = AccountStore.SelectedAccount;
+        if (account is null)
+        {
+            return;
+        }
+
+        RestoreFromTray();
+        if (File.Exists(calendarValue))
+        {
+            await OpenCalendarWindowAsync(account.Id, ProfileHost.CalendarUrl).ConfigureAwait(true);
+            SetHint("Import this calendar file from Google Calendar settings.");
+            return;
+        }
+
+        var feed = calendarValue;
+        if (feed.StartsWith("webcal://", StringComparison.OrdinalIgnoreCase))
+        {
+            feed = "https://" + feed["webcal://".Length..];
+        }
+        else if (feed.StartsWith("webcals://", StringComparison.OrdinalIgnoreCase))
+        {
+            feed = "https://" + feed["webcals://".Length..];
+        }
+
+        var addUrl = "https://calendar.google.com/calendar/render?cid=" + Uri.EscapeDataString(feed);
+        await OpenCalendarWindowAsync(account.Id, addUrl).ConfigureAwait(true);
+    }
+
+    private void OnMailTitleChanged(object? sender, object e)
+    {
+        if (sender is not CoreWebView2 core || FindAccountId(core) is not Guid accountId)
+        {
+            return;
+        }
+
+        _unreadByAccount[accountId] = UnreadMail.FromTitle(core.DocumentTitle) ?? 0;
+        ApplyUnreadChrome();
+        if (_visibleAccountId == accountId)
+        {
+            ApplyWindowTitle();
+        }
+    }
+
+    private void ApplyWindowTitle()
+    {
+        var account = AccountStore.SelectedAccount;
+        if (account is null)
+        {
+            Title = "Kea";
+            return;
+        }
+
+        var unread = _visibleAccountId is Guid id && _unreadByAccount.TryGetValue(id, out var count)
+            ? count
+            : 0;
+        var workspace = _visibleWorkspace == WorkspaceKind.Calendar ? "Calendar" : "Gmail";
+        Title = unread > 0
+            ? $"Kea — {account.AccountName} — {workspace} ({unread})"
+            : $"Kea — {account.AccountName} — {workspace}";
+    }
+
+    private void ApplyUnreadChrome()
+    {
+        var unread = _unreadByAccount.Values.Sum();
+        _trayIcon.Text = unread > 0
+            ? unread == 1 ? "Kea — 1 unread" : $"Kea — {unread} unread"
+            : "Kea";
+        TaskbarInfo.Overlay = unread > 0 ? CreateUnreadBadge(unread) : null;
+        TaskbarInfo.Description = unread > 0
+            ? unread == 1 ? "1 unread message" : $"{unread} unread messages"
+            : "Kea";
+    }
+
+    private static ImageSource CreateUnreadBadge(int count)
+    {
+        var label = count > 99 ? "99+" : count.ToString();
+        var visual = new DrawingVisual();
+        using (var context = visual.RenderOpen())
+        {
+            context.DrawEllipse(new SolidColorBrush(Color.FromRgb(0xD9, 0x30, 0x25)), null, new Point(8, 8), 8, 8);
+            var text = new FormattedText(
+                label,
+                System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Segoe UI"),
+                label.Length > 2 ? 7 : 9,
+                Brushes.White,
+                1.0);
+            context.DrawText(text, new Point((16 - text.Width) / 2, (16 - text.Height) / 2));
+        }
+
+        var bitmap = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private void QueuePlacementSave()
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        _placementTimer.Stop();
+        _placementTimer.Start();
+    }
+
+    private void OnPlacementTimerTick(object? sender, EventArgs e)
+    {
+        _placementTimer.Stop();
+        if (IsVisible)
+        {
+            WindowPlacementStore.Save(this, _settings);
+        }
+    }
+
+    private WebView2? FindView(CoreWebView2 core)
+    {
+        foreach (var views in _views.Values)
+        {
+            if (views.Mail.CoreWebView2 == core)
+            {
+                return views.Mail;
+            }
+
+            if (views.Calendar.CoreWebView2 == core)
+            {
+                return views.Calendar;
+            }
+        }
+
+        return _popups.FirstOrDefault(popup => popup.Core == core)?.BrowserView;
+    }
+
+    private static SettingsStore LoadSettings()
+    {
+        var settings = new SettingsStore();
+        settings.Load();
+        return settings;
     }
 
     private sealed class AccountViews(WebView2 mail, WebView2 calendar)

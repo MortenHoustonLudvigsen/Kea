@@ -71,6 +71,8 @@ Sign-in stays on Google’s pages inside WebView2. Kea never sees the password. 
 
 Closing the window hides Kea to the tray. Use the tray menu to open or exit. A second launch restores the existing instance.
 
+Kea remembers the window size, position, and maximized state, and it remembers one zoom level for every account. The tray icon and taskbar show the unread Gmail count. Installed copies start with Windows unless that option is turned off in Settings, and they add a Start menu shortcut. Settings, then General, has **Set Kea as default email app**. That opens the Windows Default apps page for Kea. Windows still requires you to choose Kea there. After Kea is the default, a `mailto:` link opens a Gmail compose on the selected account, including when Kea is already running. `webcal:` links and `.ics` files open Google Calendar. Zoom, window placement, and the startup choice are stored in `%LOCALAPPDATA%\Kea\settings.json`.
+
 Gmail stays in the main account view, along with Google sign-in hops. Calendar from the Gmail calendar column opens in a new Kea window. A link that opens a new tab and stays on Gmail, Calendar, or Google sign-in opens a new Kea window on the same account profile. A Microsoft Teams meeting link opens in the Teams app when Teams is installed. If Teams is not installed, that meeting link opens in the default browser. Other `http(s)` links, including Docs, Drive, Chat, and Meet, open in the default browser.
 
 Download links, including Gmail attachments, stay in Kea. Kea asks where to save the file, starting in the Downloads folder, and shows a Windows notification when the download finishes. Clicking that notification opens the saved file in File Explorer.
