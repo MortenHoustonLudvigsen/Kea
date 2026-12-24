@@ -30,12 +30,15 @@ public partial class MainWindow : Window
     private bool _updateCheckInProgress;
     private Version? _declinedUpdateVersion;
     private Version? _installPromptVersion;
+    private string? _pendingUpdatePath;
+    private readonly DispatcherTimer _shapeTimer;
     private readonly List<AuthPopupWindow> _popups = [];
     private bool _exitRequested;
     private bool _suppressSelection;
     private Guid? _visibleAccountId;
     private WorkspaceKind _visibleWorkspace = WorkspaceKind.Mail;
     private CoreWebView2? _watchedCore;
+    private readonly WindowResizeGrips _resizeGrips;
 
     public MainWindow()
         : this(new AccountStore(), new ProfileHost())
@@ -47,6 +50,7 @@ public partial class MainWindow : Window
         AccountStore = accountStore ?? throw new ArgumentNullException(nameof(accountStore));
         ProfileHost = profileHost ?? throw new ArgumentNullException(nameof(profileHost));
         ProfileHost.AreBrowserExtensionsEnabled = true;
+        _resizeGrips = new WindowResizeGrips(this);
 
         InitializeComponent();
 
@@ -56,6 +60,11 @@ public partial class MainWindow : Window
             Interval = TimeSpan.FromHours(1)
         };
         _updateTimer.Tick += OnUpdateTimerTick;
+        _shapeTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(200)
+        };
+        _shapeTimer.Tick += OnShapeTimerTick;
         ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
@@ -68,12 +77,41 @@ public partial class MainWindow : Window
         _markdownComposer.StatusChanged += OnMarkdownStatusChanged;
         Loaded += OnLoaded;
         SourceInitialized += OnSourceInitialized;
-        SizeChanged += (_, _) => ApplyWindowShape();
+        SizeChanged += (_, _) => QueueWindowShape();
+        LocationChanged += (_, _) => QueueWindowShape();
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         SourceInitialized -= OnSourceInitialized;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+        _resizeGrips.Attach();
+        ApplyWindowShape();
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int wmGetMinMaxInfo = 0x0024;
+        if (msg == wmGetMinMaxInfo)
+        {
+            WindowChromeHelper.ConstrainMaximizedBounds(hwnd, lParam);
+            handled = true;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private void QueueWindowShape()
+    {
+        ApplyWindowShape();
+        _shapeTimer.Stop();
+        _shapeTimer.Start();
+    }
+
+    private void OnShapeTimerTick(object? sender, EventArgs e)
+    {
+        _shapeTimer.Stop();
         ApplyWindowShape();
     }
 
@@ -178,7 +216,10 @@ public partial class MainWindow : Window
         ProfileHost.Dispose();
         _updateTimer.Stop();
         _updateTimer.Tick -= OnUpdateTimerTick;
+        _shapeTimer.Stop();
+        _shapeTimer.Tick -= OnShapeTimerTick;
         _trayIcon.Dispose();
+        _resizeGrips.Dispose();
         base.OnClosed(e);
     }
 
@@ -475,51 +516,54 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!manual && _installPromptVersion == update.Version)
+        if (!manual && _installPromptVersion == update.Version && UpdateFooter.Visibility == Visibility.Visible)
         {
             return;
         }
 
-        OfferInstall(update, downloadedPath, manual);
+        OfferInstall(update, downloadedPath);
     }
 
-    private void OfferInstall(UpdateInfo update, string downloadedPath, bool manual)
+    private void OfferInstall(UpdateInfo update, string downloadedPath)
     {
         _installPromptVersion = update.Version;
+        _pendingUpdatePath = downloadedPath;
         RestoreFromTray();
-        var choice = MessageBox.Show(
-            this,
-            $"Kea {update.Version} has been downloaded. You are running {_updateChecker.CurrentVersion}. Install the update now?",
-            "Kea update",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Information);
+        UpdateFooterText.Text = $"Kea {update.Version} is ready to install.";
+        UpdateFooter.Visibility = Visibility.Visible;
+        QueueWindowShape();
+    }
 
-        if (choice != MessageBoxResult.Yes)
+    private void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_pendingUpdatePath))
         {
-            _declinedUpdateVersion = update.Version;
-            SetHint($"Kea {update.Version} is ready to install.");
             return;
         }
 
         try
         {
             SetHint("Installing update…");
-            UpdateChecker.StartReplaceAndRestart(downloadedPath);
+            UpdateChecker.StartReplaceAndRestart(_pendingUpdatePath);
             RequestExit();
         }
         catch (Exception ex)
         {
             SetHint("The update could not be installed.");
-            if (manual)
-            {
-                MessageBox.Show(
-                    this,
-                    ex.Message,
-                    "Kea",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
-            }
+            MessageBox.Show(
+                this,
+                ex.Message,
+                "Kea",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         }
+    }
+
+    private void OnDismissUpdateClick(object sender, RoutedEventArgs e)
+    {
+        _declinedUpdateVersion = _installPromptVersion;
+        UpdateFooter.Visibility = Visibility.Collapsed;
+        QueueWindowShape();
     }
 
     private async void OnPopupRequested(object? sender, PopupRequestedEventArgs e)
@@ -919,6 +963,7 @@ public partial class MainWindow : Window
 
         webView.CoreWebView2.NavigationCompleted += OnAccountViewNavigationCompleted;
         ProfileHost.NavigateToWorkspace(webView, workspace);
+        _resizeGrips.Layout();
     }
 
     private async void OnAccountViewNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -1064,12 +1109,12 @@ public partial class MainWindow : Window
 
     private void ApplyWindowShape()
     {
-        var maximized = WindowState == WindowState.Maximized;
-        var radius = maximized ? 0 : 8;
+        var filled = WindowChromeHelper.IsFilledZone(this);
+        var radius = filled ? 0 : 8;
         WindowFrame.CornerRadius = new CornerRadius(radius);
         WindowFrame.BorderThickness = new Thickness(0);
-        WindowFrame.Padding = maximized ? new Thickness(8) : new Thickness(0);
-        if (!maximized && WindowFrame.ActualWidth > 0 && WindowFrame.ActualHeight > 0)
+        WindowFrame.Padding = new Thickness(0);
+        if (!filled && WindowFrame.ActualWidth > 0 && WindowFrame.ActualHeight > 0)
         {
             WindowFrame.Clip = new RectangleGeometry(
                 new Rect(0, 0, WindowFrame.ActualWidth, WindowFrame.ActualHeight),
@@ -1086,10 +1131,14 @@ public partial class MainWindow : Window
             if (chrome is not null)
             {
                 chrome.CornerRadius = new CornerRadius(radius);
+                chrome.ResizeBorderThickness = WindowState == WindowState.Maximized
+                    ? new Thickness(0)
+                    : new Thickness(6);
             }
         }
 
-        WindowChromeHelper.Apply(this, maximized);
+        WindowChromeHelper.Apply(this, filled);
+        _resizeGrips.Layout();
     }
 
     private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
