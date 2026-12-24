@@ -1097,6 +1097,22 @@ public partial class MainWindow : Window
                 if (await AccountAvatarReader.TryCaptureAsync(core, accountId.Value).ConfigureAwait(true))
                 {
                     RefreshAccountList();
+                    // Gmail can show a letter placeholder before the photo. Keep
+                    // looking briefly so the header ends on the chip picture.
+                    for (var settle = 0; settle < 8; settle++)
+                    {
+                        await Task.Delay(500).ConfigureAwait(true);
+                        if (FindAccountId(core) is null)
+                        {
+                            return;
+                        }
+
+                        if (await AccountAvatarReader.TryCaptureAsync(core, accountId.Value).ConfigureAwait(true))
+                        {
+                            RefreshAccountList();
+                        }
+                    }
+
                     return;
                 }
 
