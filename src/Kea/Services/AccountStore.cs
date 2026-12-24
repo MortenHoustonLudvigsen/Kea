@@ -179,6 +179,29 @@ public sealed class AccountStore
         RaiseChanged();
     }
 
+    public void SetColor(Guid id, string color)
+    {
+        var account = _accounts.FirstOrDefault(item => item.Id == id);
+        if (account is null)
+        {
+            throw new InvalidOperationException($"Account {id} was not found.");
+        }
+
+        if (string.IsNullOrWhiteSpace(color))
+        {
+            throw new ArgumentException("Account color is required.", nameof(color));
+        }
+
+        if (string.Equals(account.Color, color, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        account.Color = color;
+        Save();
+        RaiseChanged();
+    }
+
     public void SelectWorkspace(WorkspaceKind workspace)
     {
         if (_selectedWorkspace == workspace)

@@ -43,7 +43,7 @@ In PowerShell:
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\Kea'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'Kea.exe'
-Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/download/v1.0.1/Kea.exe' -OutFile $exe
+Invoke-WebRequest -Uri 'https://github.com/MortenHoustonLudvigsen/Kea/releases/download/v1.0.2/Kea.exe' -OutFile $exe
 Start-Process $exe
 ```
 
@@ -68,9 +68,9 @@ The compiled setup file is `dist/KeaSetup.exe`. Pushing a `v*` tag runs `.github
 
 ## Updates
 
-Kea checks [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) at startup and from **Check for updates** in the left rail or tray menu. If a newer release includes `Kea.exe`, Kea offers to download and install it. Installing downloads the new `Kea.exe`, closes Kea, replaces the running program file, and starts the new one. User data stays in `%LOCALAPPDATA%\Kea`. If you decline the offer, Kea leaves the current program in place. Installed copies read that feed without a GitHub login, so the repository and its releases need to be public.
+Kea checks [GitHub Releases](https://github.com/MortenHoustonLudvigsen/Kea/releases) at startup and from **Check for updates** in Settings or the tray menu. If a newer release includes `Kea.exe`, Kea offers to download and install it. Installing downloads the new `Kea.exe`, closes Kea, replaces the running program file, and starts the new one. User data stays in `%LOCALAPPDATA%\Kea`. If you decline the offer, Kea leaves the current program in place. Installed copies read that feed without a GitHub login, so the repository and its releases need to be public.
 
-On first launch Kea creates a default account and opens Gmail. Use **Mail** and **Calendar** in the left rail to switch between Gmail and Google Calendar for the selected account. Each account uses an isolated WebView2 profile under `%LOCALAPPDATA%\Kea\Profiles\<accountId>`, so cookies and sign-in stay separate. Mail and Calendar for the same account share that profile. Account metadata is stored in `%LOCALAPPDATA%\Kea\accounts.json`.
+On first launch Kea creates a default account and opens Gmail. The colored header is the window title bar: drag it to move the window, and use minimize, maximize, and close on the right. Use **Mail** and **Calendar** in the header to switch between Gmail and Google Calendar for the selected account. Account avatars, add account, and Settings sit on the right side of the header. The header uses the selected account color. Settings also has light and dark mode, account colors, Markdown, remove account, extensions, and check for updates. Each account uses an isolated WebView2 profile under `%LOCALAPPDATA%\Kea\Profiles\<accountId>`, so cookies and sign-in stay separate. Mail and Calendar for the same account share that profile. Account metadata is stored in `%LOCALAPPDATA%\Kea\accounts.json`.
 
 Sign-in stays on Google’s pages inside WebView2. Kea never sees the password. Kea uses the default WebView2/Edge user agent.
 
@@ -86,7 +86,7 @@ Kea grants WebView2 notification permission for Gmail and Calendar, then forward
 
 The supported compose path is the built-in Markdown toggle, because WebView2 has no browser toolbar for extension buttons:
 
-- **Markdown** in the left rail
+- **Toggle Markdown** in Settings
 - Context-menu item on editable compose fields
 - Hotkey `Alt+Shift+M`
 
@@ -94,7 +94,7 @@ Write Markdown in the Gmail compose body, then toggle. Kea converts it with Mark
 
 ## Unpacked extensions
 
-**Extensions** opens the unpacked-extension list. Add a folder that contains `manifest.json`, then enable, disable, or remove it. The folder list is stored in `%LOCALAPPDATA%\Kea\extensions.json`. Enabled extensions load into every account profile.
+**Settings**, then **Manage extensions**, opens the unpacked-extension list. Add a folder that contains `manifest.json`, then enable, disable, or remove it. The folder list is stored in `%LOCALAPPDATA%\Kea\extensions.json`. Enabled extensions load into every account profile.
 
 WebView2 limits:
 

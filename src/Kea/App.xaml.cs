@@ -27,6 +27,9 @@ public partial class App : Application
 
         StartActivationListener();
         NotificationBridge.RegisterDesktopActivation(OnToastActivated);
+        var settings = new AppSettingsStore();
+        settings.Load();
+        ThemeManager.Apply(settings.Theme);
         base.OnStartup(e);
 
         var window = new MainWindow();

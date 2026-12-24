@@ -13,6 +13,7 @@
         <SolidColorBrush x:Key="DangerBrush" Color="#E06C75" />
         <SolidColorBrush x:Key="HoverBrush" Color="#2A2D34" />
         <SolidColorBrush x:Key="SelectedBrush" Color="#2F3540" />
+        <SolidColorBrush x:Key="OverlayBrush" Color="#CC1B1C1F" />
 
         <Style TargetType="Button" x:Key="RailButtonStyle">
             <Setter Property="Background" Value="{StaticResource PanelBrush}" />

@@ -1,0 +1,140 @@
+<Window x:Class="Kea.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings"
+        Width="560"
+        Height="620"
+        MinWidth="480"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Window.Resources>
+        <local:HexColorConverter x:Key="HexColorConverter" xmlns:local="clr-namespace:Kea" />
+    </Window.Resources>
+    <DockPanel Margin="20">
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+            <Button Content="Close"
+                    Width="88"
+                    Padding="10,6"
+                    HorizontalAlignment="Right"
+                    DockPanel.Dock="Right"
+                    Click="OnCloseClick" />
+            <TextBlock x:Name="StatusText"
+                       VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}"
+                       TextWrapping="Wrap" />
+        </DockPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="Settings"
+                           FontSize="20"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,4" />
+                <TextBlock x:Name="VersionText"
+                           Foreground="{DynamicResource TextMutedBrush}"
+                           Margin="0,0,0,16"
+                           AutomationProperties.Name="{Binding Text, RelativeSource={RelativeSource Self}}" />
+
+                <TextBlock Text="Appearance"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,8" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                    <RadioButton x:Name="LightThemeRadio"
+                                 Content="Light"
+                                 Margin="0,0,16,0"
+                                 GroupName="Theme"
+                                 Checked="OnLightThemeChecked" />
+                    <RadioButton x:Name="DarkThemeRadio"
+                                 Content="Dark"
+                                 GroupName="Theme"
+                                 Checked="OnDarkThemeChecked" />
+                </StackPanel>
+
+                <TextBlock Text="Account colors"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,8" />
+                <ItemsControl x:Name="AccountColorList" Margin="0,0,0,16">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,0,0,10">
+                                <Border Width="16"
+                                        Height="16"
+                                        CornerRadius="8"
+                                        Margin="0,0,10,0"
+                                        VerticalAlignment="Center"
+                                        Background="{Binding Color, Converter={StaticResource HexColorConverter}}" />
+                                <TextBlock Text="{Binding DisplayName}"
+                                           Width="120"
+                                           VerticalAlignment="Center" />
+                                <ItemsControl ItemsSource="{Binding Palette}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Width="22"
+                                                    Height="22"
+                                                    Margin="0,0,6,0"
+                                                    Padding="0"
+                                                    Cursor="Hand"
+                                                    Tag="{Binding}"
+                                                    ToolTip="{Binding}"
+                                                    Click="OnColorSwatchClick">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <Border Width="22"
+                                                                Height="22"
+                                                                CornerRadius="11"
+                                                                Background="{Binding Converter={StaticResource HexColorConverter}}"
+                                                                BorderBrush="{StaticResource BorderBrushMuted}"
+                                                                BorderThickness="1" />
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="Mail"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,8" />
+                <Button x:Name="MarkdownButton"
+                        Content="Toggle Markdown"
+                        Padding="10,6"
+                        Margin="0,0,0,8"
+                        HorizontalAlignment="Left"
+                        Click="OnMarkdownClick" />
+                <Button Content="Remove account"
+                        Padding="10,6"
+                        Margin="0,0,0,16"
+                        HorizontalAlignment="Left"
+                        Click="OnRemoveAccountClick" />
+
+                <TextBlock Text="Extensions"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,8" />
+                <Button Content="Manage extensions"
+                        Padding="10,6"
+                        Margin="0,0,0,16"
+                        HorizontalAlignment="Left"
+                        Click="OnExtensionsClick" />
+
+                <TextBlock Text="Updates"
+                           FontWeight="SemiBold"
+                           Margin="0,0,0,8" />
+                <Button Content="Check for updates"
+                        Padding="10,6"
+                        HorizontalAlignment="Left"
+                        Click="OnCheckForUpdatesClick" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

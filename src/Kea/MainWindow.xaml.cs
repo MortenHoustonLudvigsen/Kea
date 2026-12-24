@@ -21,6 +21,7 @@ public partial class MainWindow : Window
     private readonly MarkdownComposer _markdownComposer = new();
     private readonly ExtensionLoader _extensionLoader = new();
     private readonly UpdateChecker _updateChecker = new();
+    private readonly AppSettingsStore _settingsStore = new();
     private readonly WinForms.NotifyIcon _trayIcon;
     private bool _updateCheckInProgress;
     private readonly List<AuthPopupWindow> _popups = [];
@@ -43,6 +44,8 @@ public partial class MainWindow : Window
 
         InitializeComponent();
 
+        _settingsStore.Load();
+        ThemeManager.Apply(_settingsStore.Theme);
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
         _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
@@ -65,6 +68,8 @@ public partial class MainWindow : Window
     public MarkdownComposer MarkdownComposer => _markdownComposer;
 
     public ExtensionLoader ExtensionLoader => _extensionLoader;
+
+    public bool IsMailWorkspace => _visibleWorkspace == WorkspaceKind.Mail;
 
     /// <summary>The WebView currently shown for the selected account and workspace, if initialized.</summary>
     public WebView2? ActiveWebView =>
@@ -153,6 +158,7 @@ public partial class MainWindow : Window
         AccountStore.Load();
         _extensionLoader.Load();
         RefreshAccountList();
+        ApplyHeaderChrome();
         UpdateWorkspaceButtons();
 
         if (AccountStore.SelectedAccount is Account selected)
@@ -173,9 +179,14 @@ public partial class MainWindow : Window
         _suppressSelection = true;
         try
         {
-            AccountList.ItemsSource = null;
-            AccountList.ItemsSource = AccountStore.Accounts;
-            AccountList.SelectedItem = AccountStore.SelectedAccount;
+            AccountStrip.ItemsSource = AccountStore.Accounts
+                .Select(account => new AccountHeaderItem(
+                    account.Id,
+                    account.DisplayName,
+                    account.Color,
+                    account.Id == AccountStore.SelectedAccountId))
+                .ToList();
+            ApplyHeaderChrome();
         }
         finally
         {
@@ -183,9 +194,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnAccountSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnAccountAvatarClick(object sender, RoutedEventArgs e)
     {
-        if (_suppressSelection || AccountList.SelectedItem is not Account account)
+        if (_suppressSelection || sender is not Button { Tag: Guid accountId })
+        {
+            return;
+        }
+
+        var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == accountId);
+        if (account is null)
         {
             return;
         }
@@ -198,13 +215,48 @@ public partial class MainWindow : Window
         await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
     }
 
+    public void ApplyTheme(AppTheme theme)
+    {
+        _settingsStore.SetTheme(theme);
+        ThemeManager.Apply(theme);
+        Background = (Brush)FindResource("WindowBackgroundBrush");
+        Foreground = (Brush)FindResource("TextPrimaryBrush");
+        ApplyHeaderChrome();
+    }
+
+    public void OpenExtensions()
+    {
+        var dialog = new ExtensionsWindow(_extensionLoader, ActiveWebView?.CoreWebView2)
+        {
+            Owner = this
+        };
+        dialog.ShowDialog();
+    }
+
+    public Task CheckForUpdatesFromUiAsync() => CheckForUpdatesAsync(manual: true);
+
+    public Task ToggleMarkdownAsync() => ToggleMarkdownCoreAsync();
+
+    public Task RemoveSelectedAccountAsync() => RemoveSelectedAccountCoreAsync();
+
     private async void OnAddAccountClick(object sender, RoutedEventArgs e)
     {
         var account = AccountStore.Add();
         await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
     }
 
-    private async void OnRemoveAccountClick(object sender, RoutedEventArgs e)
+    private void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SettingsWindow(this)
+        {
+            Owner = this
+        };
+        dialog.ShowDialog();
+        RefreshAccountList();
+        ApplyHeaderChrome();
+    }
+
+    private async Task RemoveSelectedAccountCoreAsync()
     {
         if (AccountStore.SelectedAccount is not Account account)
         {
@@ -249,11 +301,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnMarkdownClick(object sender, RoutedEventArgs e)
+    private async Task ToggleMarkdownCoreAsync()
     {
         if (_visibleWorkspace != WorkspaceKind.Mail)
         {
-            HintText.Text = "Markdown compose is available in Gmail.";
+            SetHint("Markdown compose is available in Gmail.");
             return;
         }
 
@@ -269,15 +321,6 @@ public partial class MainWindow : Window
             e.Handled = true;
             await _markdownComposer.ToggleAsync(ActiveWebView?.CoreWebView2).ConfigureAwait(true);
         }
-    }
-
-    private void OnExtensionsClick(object sender, RoutedEventArgs e)
-    {
-        var dialog = new ExtensionsWindow(_extensionLoader, ActiveWebView?.CoreWebView2)
-        {
-            Owner = this
-        };
-        dialog.ShowDialog();
     }
 
     private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e)
@@ -297,7 +340,7 @@ public partial class MainWindow : Window
         {
             if (manual)
             {
-                HintText.Text = "Checking for updates…";
+                SetHint("Checking for updates…");
             }
 
             var result = await _updateChecker.CheckAsync().ConfigureAwait(true);
@@ -309,7 +352,7 @@ public partial class MainWindow : Window
                 case UpdateCheckStatus.Current:
                     if (manual)
                     {
-                        HintText.Text = $"Kea {_updateChecker.CurrentVersion} is up to date.";
+                        SetHint($"Kea {_updateChecker.CurrentVersion} is up to date.");
                         MessageBox.Show(
                             this,
                             $"Kea {_updateChecker.CurrentVersion} is up to date.",
@@ -322,7 +365,7 @@ public partial class MainWindow : Window
                     if (manual)
                     {
                         var message = result.Message ?? "Kea could not check for updates.";
-                        HintText.Text = message;
+                        SetHint(message);
                         MessageBox.Show(
                             this,
                             message,
@@ -337,7 +380,7 @@ public partial class MainWindow : Window
         {
             if (manual)
             {
-                HintText.Text = "Kea could not check for updates.";
+                SetHint("Kea could not check for updates.");
                 MessageBox.Show(
                     this,
                     ex.Message,
@@ -364,7 +407,7 @@ public partial class MainWindow : Window
 
         if (choice != MessageBoxResult.Yes)
         {
-            HintText.Text = $"Kea {update.Version} is available.";
+            SetHint($"Kea {update.Version} is available.");
             return;
         }
 
@@ -386,15 +429,15 @@ public partial class MainWindow : Window
 
         try
         {
-            HintText.Text = "Downloading update…";
+            SetHint("Downloading update…");
             var downloadedPath = await _updateChecker.DownloadUpdateAsync(update).ConfigureAwait(true);
-            HintText.Text = "Installing update…";
+            SetHint("Installing update…");
             UpdateChecker.StartReplaceAndRestart(downloadedPath);
             RequestExit();
         }
         catch (Exception ex)
         {
-            HintText.Text = "The update could not be installed.";
+            SetHint("The update could not be installed.");
             MessageBox.Show(
                 this,
                 ex.Message,
@@ -544,7 +587,7 @@ public partial class MainWindow : Window
 
     private void OnMarkdownStatusChanged(object? sender, string message)
     {
-        Dispatcher.BeginInvoke(() => HintText.Text = message);
+        Dispatcher.BeginInvoke(() => SetHint(message));
     }
 
     private async Task EnsureVisibleAccountAsync(Account account, WorkspaceKind workspace)
@@ -568,7 +611,7 @@ public partial class MainWindow : Window
             Title = workspace == WorkspaceKind.Calendar
                 ? $"Kea — {account.DisplayName} — Calendar"
                 : $"Kea — {account.DisplayName} — Gmail";
-            MarkdownButton.IsEnabled = workspace == WorkspaceKind.Mail;
+            ApplyHeaderChrome();
             UpdateWorkspaceButtons();
             WatchVisibleNavigation(webView);
         }
@@ -713,11 +756,52 @@ public partial class MainWindow : Window
 
     private void UpdateWorkspaceButtons()
     {
-        var selected = (Brush)FindResource("SelectedBrush");
-        var panel = (Brush)FindResource("PanelBrush");
-        MailButton.Background = _visibleWorkspace == WorkspaceKind.Mail ? selected : panel;
-        CalendarButton.Background = _visibleWorkspace == WorkspaceKind.Calendar ? selected : panel;
-        MarkdownButton.IsEnabled = _visibleWorkspace == WorkspaceKind.Mail;
+        var selected = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF));
+        MailButton.Background = _visibleWorkspace == WorkspaceKind.Mail ? selected : Brushes.Transparent;
+        CalendarButton.Background = _visibleWorkspace == WorkspaceKind.Calendar ? selected : Brushes.Transparent;
+    }
+
+    private void ApplyHeaderChrome()
+    {
+        var color = ThemeManager.ParseColor(AccountStore.SelectedAccount?.Color);
+        HeaderBar.Background = new SolidColorBrush(color);
+        var foreground = ThemeManager.ForegroundFor(color);
+        MailButton.Foreground = foreground;
+        CalendarButton.Foreground = foreground;
+        AddAccountButton.Foreground = foreground;
+        SettingsButton.Foreground = foreground;
+        MinimizeButton.Foreground = foreground;
+        MaximizeButton.Foreground = foreground;
+        CloseButton.Foreground = foreground;
+    }
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        var maximized = WindowState == WindowState.Maximized;
+        MaximizeButton.Content = maximized ? "\uE923" : "\uE922";
+        MaximizeButton.ToolTip = maximized ? "Restore" : "Maximize";
+        MaximizeButton.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, maximized ? "Restore" : "Maximize");
+        WindowFrame.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
+        WindowFrame.Padding = maximized ? new Thickness(8) : new Thickness(0);
+    }
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    private void SetHint(string? message)
+    {
+        HintText.Text = message ?? string.Empty;
+        HintText.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private sealed record AccountHeaderItem(Guid Id, string DisplayName, string Color, bool IsSelected)
+    {
+        public string Initial =>
+            string.IsNullOrWhiteSpace(DisplayName) ? "?" : DisplayName.Trim()[0].ToString().ToUpperInvariant();
     }
 
     private static System.Drawing.Icon LoadAppIcon()
