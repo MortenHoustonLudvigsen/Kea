@@ -7,6 +7,7 @@ namespace Kea.Services;
 
 /// <summary>
 /// Keeps Gmail, Google Calendar, and Google sign-in hops inside the account WebView.
+/// Teams meeting links open in the Microsoft Teams app when that app is installed.
 /// Other http/https links, including Docs, Drive, Chat, and Meet, open in the default browser.
 /// </summary>
 public sealed class NavigationGuard
@@ -226,6 +227,11 @@ public sealed class NavigationGuard
             return;
         }
 
+        if (TryOpenTeamsMeeting(uri))
+        {
+            return;
+        }
+
         if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
             !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
@@ -245,6 +251,101 @@ public sealed class NavigationGuard
             // The default browser may be unavailable; ignore and keep Kea running.
         }
     }
+
+    internal static bool IsTeamsMeetingLink(string? uriString) =>
+        Uri.TryCreate(uriString, UriKind.Absolute, out var uri) && IsTeamsMeetingLink(uri);
+
+    internal static bool IsTeamsMeetingLink(Uri uri)
+    {
+        if (uri.Scheme.Equals("msteams", StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals("ms-teams", StringComparison.OrdinalIgnoreCase))
+        {
+            return IsTeamsMeetingPath(uri.AbsolutePath) || IsTeamsMeetingPath(uri.PathAndQuery);
+        }
+
+        if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!IsTeamsHost(uri.Host))
+        {
+            return false;
+        }
+
+        if (IsTeamsMeetingPath(uri.AbsolutePath))
+        {
+            return true;
+        }
+
+        // Launcher pages carry the meeting path in the url query value.
+        var query = uri.Query;
+        return query.Contains("meetup-join", StringComparison.OrdinalIgnoreCase) ||
+               query.Contains("/meet/", StringComparison.OrdinalIgnoreCase) ||
+               query.Contains("%2Fmeet%2F", StringComparison.OrdinalIgnoreCase) ||
+               query.Contains("meetingjoin", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryOpenTeamsMeeting(Uri uri)
+    {
+        if (!IsTeamsMeetingLink(uri) || !IsTeamsProtocolRegistered())
+        {
+            return false;
+        }
+
+        var launchUri = ToTeamsAppUri(uri);
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = launchUri,
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string ToTeamsAppUri(Uri uri)
+    {
+        if (uri.Scheme.Equals("msteams", StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals("ms-teams", StringComparison.OrdinalIgnoreCase))
+        {
+            return uri.AbsoluteUri;
+        }
+
+        return "msteams:" + uri.PathAndQuery;
+    }
+
+    private static bool IsTeamsProtocolRegistered()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"msteams\shell\open\command");
+            return key?.GetValue(null) is string command && command.Length > 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsTeamsHost(string host) =>
+        host.Equals("teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ||
+        host.Equals("teams.live.com", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".teams.live.com", StringComparison.OrdinalIgnoreCase) ||
+        host.Equals("teams.microsoft.us", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".teams.microsoft.us", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTeamsMeetingPath(string path) =>
+        path.Contains("/l/meetup-join", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("/meet/", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("/l/meeting", StringComparison.OrdinalIgnoreCase);
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
