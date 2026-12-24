@@ -1,0 +1,121 @@
+<Window x:Class="Kea.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Kea"
+        Width="1280"
+        Height="800"
+        MinWidth="960"
+        MinHeight="640"
+        Background="{StaticResource WindowBackgroundBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <local:HexColorConverter x:Key="HexColorConverter" xmlns:local="clr-namespace:Kea" />
+    </Window.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="228" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <Border Grid.Column="0"
+                Background="{StaticResource RailBackgroundBrush}"
+                BorderBrush="{StaticResource BorderBrushMuted}"
+                BorderThickness="0,0,1,0">
+            <DockPanel Margin="12">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                    <TextBlock Text="Kea"
+                               FontSize="22"
+                               FontWeight="SemiBold" />
+                    <TextBlock Text="Gmail accounts"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               Margin="0,2,0,0" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom">
+                    <Button Content="Add account"
+                            Style="{StaticResource RailButtonStyle}"
+                            Click="OnAddAccountClick" />
+                    <Button Content="Remove account"
+                            Style="{StaticResource RailButtonStyle}"
+                            Click="OnRemoveAccountClick" />
+                    <Button x:Name="MarkdownButton"
+                            Content="Markdown"
+                            Style="{StaticResource RailButtonStyle}"
+                            IsEnabled="False"
+                            ToolTip="Markdown compose arrives in a later phase."
+                            Click="OnMarkdownClick" />
+                    <Button Content="Extensions"
+                            Style="{StaticResource RailButtonStyle}"
+                            Margin="0"
+                            Click="OnExtensionsClick" />
+                </StackPanel>
+
+                <ListBox x:Name="AccountList"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="{StaticResource TextPrimaryBrush}"
+                         SelectionChanged="OnAccountSelectionChanged"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="8" />
+                            <Setter Property="Margin" Value="0,0,0,6" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="ItemBorder"
+                                                Background="{TemplateBinding Background}"
+                                                CornerRadius="6"
+                                                Padding="{TemplateBinding Padding}">
+                                            <ContentPresenter />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource HoverBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="ItemBorder" Property="Background" Value="{StaticResource SelectedBrush}" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <Border Width="12"
+                                        Height="12"
+                                        CornerRadius="6"
+                                        Margin="0,0,10,0"
+                                        VerticalAlignment="Center"
+                                        Background="{Binding Color, Converter={StaticResource HexColorConverter}}" />
+                                <TextBlock Text="{Binding DisplayName}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1">
+            <Grid x:Name="WebViewHost" />
+            <Border x:Name="StatusOverlay"
+                    Background="#CC1B1C1F"
+                    Visibility="Collapsed">
+                <TextBlock x:Name="StatusText"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Foreground="{StaticResource TextMutedBrush}"
+                           Text="Loading Gmail…" />
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
