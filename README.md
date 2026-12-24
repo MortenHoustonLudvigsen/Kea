@@ -87,7 +87,7 @@ The supported compose path is the built-in Markdown toggle, because WebView2 has
 - Context-menu item on editable compose fields
 - Hotkey `Alt+Shift+M`
 
-Write Markdown in the Gmail compose body, then toggle. Kea converts it with Markdig and inlines CSS with PreMailer.Net so Gmail keeps the formatting. Toggle again to restore the original Markdown. Existing `blockquote` reply content is left alone.
+Write Markdown in the Gmail compose body, then toggle. Kea converts it with Markdig and inlines CSS with PreMailer.Net so Gmail keeps the formatting. If some text is selected, only that text is toggled. If no text is selected, the whole email body is toggled and the Gmail signature is left unchanged. Toggle again to restore that same region to the original Markdown. Existing `blockquote` reply content is left alone. The three toggle entry points share this behavior.
 
 ## Unpacked extensions
 
