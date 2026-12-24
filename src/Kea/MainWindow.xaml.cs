@@ -86,6 +86,8 @@ public partial class MainWindow : Window
         SourceInitialized += OnSourceInitialized;
         SizeChanged += (_, _) => QueueWindowShape();
         LocationChanged += (_, _) => QueueWindowShape();
+        IsVisibleChanged += (_, _) => _resizeGrips.Layout();
+        Activated += (_, _) => _resizeGrips.Layout();
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -100,10 +102,15 @@ public partial class MainWindow : Window
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int wmGetMinMaxInfo = 0x0024;
+        const int wmWindowPosChanged = 0x0047;
         if (msg == wmGetMinMaxInfo)
         {
             WindowChromeHelper.ConstrainMaximizedBounds(hwnd, lParam);
             handled = true;
+        }
+        else if (msg == wmWindowPosChanged)
+        {
+            _resizeGrips.Layout();
         }
 
         return IntPtr.Zero;
@@ -185,6 +192,7 @@ public partial class MainWindow : Window
         Topmost = true;
         Topmost = false;
         Focus();
+        _resizeGrips.Layout();
     }
 
     public void RequestExit()

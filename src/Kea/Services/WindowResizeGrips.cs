@@ -10,11 +10,13 @@ namespace Kea.Services;
 /// WebView2 covers the window with child HWNDs, including ones owned by the
 /// browser process, so WindowChrome never sees edge hits below the header.
 /// These owned popup grips sit on the resize border and start the parent size
-/// loop. They use per-pixel opacity so they do not paint over the header or footer.
+/// loop. They stay above the window, extend a few pixels outside the frame,
+/// and use per-pixel opacity so they do not paint over the header or footer.
 /// </summary>
 internal sealed class WindowResizeGrips : IDisposable
 {
-    private const int GripThicknessDips = 6;
+    private const int GripInsideDips = 6;
+    private const int GripOutsideDips = 6;
     private const int WmNcLButtonDown = 0x00A1;
     private const int WmSetCursor = 0x0020;
     private const int WmLButtonDown = 0x0201;
@@ -32,16 +34,21 @@ internal sealed class WindowResizeGrips : IDisposable
     private const int WsExLayered = 0x00080000;
     private const int WsExNoActivate = 0x08000000;
     private const int WsExToolWindow = 0x00000080;
+    private const int WsExTopmost = 0x00000008;
+    private const int GwlExStyle = -20;
+    private const uint GwHwndPrev = 3;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpShowWindow = 0x0040;
     private const uint SwpHideWindow = 0x0080;
     private const uint SwpNoOwnerZOrder = 0x0200;
     private static readonly IntPtr HwndTop = IntPtr.Zero;
+    private static readonly IntPtr HwndTopmost = new(-1);
 
     private readonly Window _window;
     private readonly List<HwndSource> _grips = [];
     private IntPtr _parent;
     private bool _disposed;
+    private bool _layingOut;
 
     public WindowResizeGrips(Window window)
     {
@@ -90,7 +97,7 @@ internal sealed class WindowResizeGrips : IDisposable
 
     public void Layout()
     {
-        if (_disposed)
+        if (_disposed || _layingOut)
         {
             return;
         }
@@ -106,42 +113,54 @@ internal sealed class WindowResizeGrips : IDisposable
             return;
         }
 
-        if (_window.WindowState == WindowState.Minimized ||
-            _window.WindowState == WindowState.Maximized ||
-            !_window.IsVisible ||
-            _window.ResizeMode is ResizeMode.NoResize or ResizeMode.CanMinimize)
+        _layingOut = true;
+        try
         {
-            foreach (var grip in _grips)
+            if (_window.WindowState == WindowState.Minimized ||
+                _window.WindowState == WindowState.Maximized ||
+                !_window.IsVisible ||
+                _window.ResizeMode is ResizeMode.NoResize or ResizeMode.CanMinimize)
             {
-                _ = SetWindowPos(grip.Handle, HwndTop, 0, 0, 0, 0, SwpNoActivate | SwpHideWindow | SwpNoOwnerZOrder);
+                foreach (var grip in _grips)
+                {
+                    _ = SetWindowPos(grip.Handle, HwndTop, 0, 0, 0, 0, SwpNoActivate | SwpHideWindow | SwpNoOwnerZOrder);
+                }
+
+                return;
             }
 
-            return;
-        }
+            if (!GetWindowRect(_parent, out var rect))
+            {
+                return;
+            }
 
-        if (!GetWindowRect(_parent, out var rect))
+            var dpi = VisualTreeHelper.GetDpi(_window);
+            var insideX = Math.Max(1, (int)Math.Round(GripInsideDips * dpi.DpiScaleX));
+            var insideY = Math.Max(1, (int)Math.Round(GripInsideDips * dpi.DpiScaleY));
+            var outsideX = Math.Max(1, (int)Math.Round(GripOutsideDips * dpi.DpiScaleX));
+            var outsideY = Math.Max(1, (int)Math.Round(GripOutsideDips * dpi.DpiScaleY));
+            var width = Math.Max(0, rect.Right - rect.Left);
+            var height = Math.Max(0, rect.Bottom - rect.Top);
+            var cornerX = Math.Min(outsideX + (insideX * 2), width + (outsideX * 2));
+            var cornerY = Math.Min(outsideY + (insideY * 2), height + (outsideY * 2));
+            var left = rect.Left - outsideX;
+            var top = rect.Top - outsideY;
+            var outerWidth = width + (outsideX * 2);
+            var outerHeight = height + (outsideY * 2);
+
+            Place(0, left, top, cornerX, cornerY);
+            Place(1, left + outerWidth - cornerX, top, cornerX, cornerY);
+            Place(2, left, top + outerHeight - cornerY, cornerX, cornerY);
+            Place(3, left + outerWidth - cornerX, top + outerHeight - cornerY, cornerX, cornerY);
+            Place(4, left + cornerX, top, Math.Max(0, outerWidth - (cornerX * 2)), outsideY + insideY);
+            Place(5, left + cornerX, rect.Bottom - insideY, Math.Max(0, outerWidth - (cornerX * 2)), outsideY + insideY);
+            Place(6, left, top + cornerY, outsideX + insideX, Math.Max(0, outerHeight - (cornerY * 2)));
+            Place(7, rect.Right - insideX, top + cornerY, outsideX + insideX, Math.Max(0, outerHeight - (cornerY * 2)));
+        }
+        finally
         {
-            return;
+            _layingOut = false;
         }
-
-        var dpi = VisualTreeHelper.GetDpi(_window);
-        var borderX = Math.Max(1, (int)Math.Round(GripThicknessDips * dpi.DpiScaleX));
-        var borderY = Math.Max(1, (int)Math.Round(GripThicknessDips * dpi.DpiScaleY));
-        var width = Math.Max(0, rect.Right - rect.Left);
-        var height = Math.Max(0, rect.Bottom - rect.Top);
-        var cornerX = Math.Min(borderX * 2, width);
-        var cornerY = Math.Min(borderY * 2, height);
-        var left = rect.Left;
-        var top = rect.Top;
-
-        Place(0, left, top, cornerX, cornerY);
-        Place(1, left + width - cornerX, top, cornerX, cornerY);
-        Place(2, left, top + height - cornerY, cornerX, cornerY);
-        Place(3, left + width - cornerX, top + height - cornerY, cornerX, cornerY);
-        Place(4, left + cornerX, top, Math.Max(0, width - (cornerX * 2)), borderY);
-        Place(5, left + cornerX, top + height - borderY, Math.Max(0, width - (cornerX * 2)), borderY);
-        Place(6, left, top + cornerY, borderX, Math.Max(0, height - (cornerY * 2)));
-        Place(7, left + width - borderX, top + cornerY, borderX, Math.Max(0, height - (cornerY * 2)));
     }
 
     public void Dispose()
@@ -169,13 +188,32 @@ internal sealed class WindowResizeGrips : IDisposable
     {
         _ = SetWindowPos(
             _grips[index].Handle,
-            HwndTop,
+            InsertAfterForGrip(),
             x,
             y,
             width,
             height,
             SwpNoActivate | SwpShowWindow);
     }
+
+    private IntPtr InsertAfterForGrip()
+    {
+        var above = GetWindow(_parent, GwHwndPrev);
+        while (above != IntPtr.Zero && IsGrip(above))
+        {
+            above = GetWindow(above, GwHwndPrev);
+        }
+
+        if (above != IntPtr.Zero)
+        {
+            return above;
+        }
+
+        var exStyle = GetWindowLong(_parent, GwlExStyle);
+        return (exStyle & WsExTopmost) != 0 ? HwndTopmost : HwndTop;
+    }
+
+    private bool IsGrip(IntPtr hwnd) => _grips.Any(grip => grip.Handle == hwnd);
 
     private IntPtr GripHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -214,12 +252,14 @@ internal sealed class WindowResizeGrips : IDisposable
         }
 
         var dpi = VisualTreeHelper.GetDpi(_window);
-        var borderX = Math.Max(1, (int)Math.Round(GripThicknessDips * dpi.DpiScaleX));
-        var borderY = Math.Max(1, (int)Math.Round(GripThicknessDips * dpi.DpiScaleY));
-        var left = cursor.X < rect.Left + borderX;
-        var right = cursor.X >= rect.Right - borderX;
-        var top = cursor.Y < rect.Top + borderY;
-        var bottom = cursor.Y >= rect.Bottom - borderY;
+        var insideX = Math.Max(1, (int)Math.Round(GripInsideDips * dpi.DpiScaleX));
+        var insideY = Math.Max(1, (int)Math.Round(GripInsideDips * dpi.DpiScaleY));
+        var outsideX = Math.Max(1, (int)Math.Round(GripOutsideDips * dpi.DpiScaleX));
+        var outsideY = Math.Max(1, (int)Math.Round(GripOutsideDips * dpi.DpiScaleY));
+        var left = cursor.X >= rect.Left - outsideX && cursor.X < rect.Left + insideX;
+        var right = cursor.X >= rect.Right - insideX && cursor.X < rect.Right + outsideX;
+        var top = cursor.Y >= rect.Top - outsideY && cursor.Y < rect.Top + insideY;
+        var bottom = cursor.Y >= rect.Bottom - insideY && cursor.Y < rect.Bottom + outsideY;
 
         if (top && left)
         {
@@ -319,4 +359,10 @@ internal sealed class WindowResizeGrips : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 }
