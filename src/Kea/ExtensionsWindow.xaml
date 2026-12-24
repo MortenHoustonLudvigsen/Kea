@@ -26,7 +26,7 @@
             <TextBlock TextWrapping="Wrap"
                        Foreground="{DynamicResource TextMutedBrush}"
                        Margin="0,0,0,12"
-                       Text="Add an unpacked Chromium extension folder that contains manifest.json. Enabled extensions load into every account profile and apply to both Gmail and Calendar. WebView2 cannot install from the Chrome Web Store and has no extension toolbar or side panel. Content scripts and many context-menu extensions can still run. The built-in Markdown toggle remains the supported compose path." />
+                       Text="Add an unpacked Chromium extension folder that contains manifest.json. Enabled extensions load into every account profile and apply to both Gmail and Calendar. WebView2 cannot install from the Chrome Web Store and has no extension toolbar or side panel. Content scripts and many context-menu extensions can still run. The built-in Markdown toggle remains the supported compose path. Gmail reverse conversation is a built-in option in Settings, under Plugins &amp; Extensions." />
         </StackPanel>
 
         <ListBox x:Name="ExtensionList"

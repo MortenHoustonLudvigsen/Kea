@@ -47,6 +47,72 @@
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
+        <Style x:Key="InfoButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Help" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Width="18"
+                                Height="18"
+                                CornerRadius="9"
+                                BorderBrush="{DynamicResource BorderBrushMuted}"
+                                BorderThickness="1"
+                                Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SwitchStyle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Track"
+                                Width="40"
+                                Height="22"
+                                CornerRadius="11"
+                                Background="#C4C7CC">
+                            <Ellipse x:Name="Thumb"
+                                     Width="16"
+                                     Height="16"
+                                     Fill="White"
+                                     HorizontalAlignment="Left"
+                                     Margin="3,0,0,0" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}" />
+                                <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                                <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Track" Property="Opacity" Value="0.9" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <DockPanel>
         <DockPanel DockPanel.Dock="Bottom" Margin="16,8,16,12">
@@ -124,7 +190,7 @@
                                     Margin="8,12,8,2"
                                     Click="OnMailNavClick" />
                             <Button x:Name="ExtensionsNavButton"
-                                    Content="Extensions"
+                                    Content="Plugins &amp; Extensions"
                                     Style="{StaticResource NavButtonStyle}"
                                     Click="OnExtensionsNavClick" />
                             <Button x:Name="UpdatesNavButton"
@@ -289,10 +355,34 @@
                 </StackPanel>
 
                 <StackPanel x:Name="ExtensionsPane" Visibility="Collapsed">
-                    <TextBlock Text="Extensions"
+                    <TextBlock Text="Plugins &amp; Extensions"
                                FontSize="20"
                                FontWeight="SemiBold"
                                Margin="0,0,0,16" />
+                    <Border Background="{DynamicResource PanelBrush}"
+                            BorderBrush="{DynamicResource BorderBrushMuted}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="14,12"
+                            Margin="0,0,0,16">
+                        <DockPanel LastChildFill="True">
+                            <ToggleButton x:Name="ReverseConversationsSwitch"
+                                          DockPanel.Dock="Right"
+                                          Style="{StaticResource SwitchStyle}"
+                                          VerticalAlignment="Center"
+                                          Click="OnReverseConversationsClick"
+                                          AutomationProperties.Name="Gmail reverse conversation" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Gmail reverse conversation"
+                                           VerticalAlignment="Center"
+                                           FontSize="13" />
+                                <Button Content="i"
+                                        Style="{StaticResource InfoButtonStyle}"
+                                        ToolTip="Shows the newest message first in an open Gmail conversation. Inbox order stays the same. Print stays in Gmail’s normal order."
+                                        AutomationProperties.Name="About Gmail reverse conversation" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
                     <Button Content="Manage extensions"
                             Style="{StaticResource ActionButtonStyle}"
                             Click="OnExtensionsClick" />

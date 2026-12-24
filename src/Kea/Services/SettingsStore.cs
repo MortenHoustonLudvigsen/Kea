@@ -23,6 +23,7 @@ public sealed class SettingsStore
     private readonly string _filePath;
     private double _zoomFactor = DefaultZoomFactor;
     private bool _startWithWindows = true;
+    private bool _reverseConversations;
     private WindowPlacement? _window;
 
     public SettingsStore(string? filePath = null)
@@ -36,12 +37,15 @@ public sealed class SettingsStore
 
     public bool StartWithWindows => _startWithWindows;
 
+    public bool ReverseConversations => _reverseConversations;
+
     public WindowPlacement? Window => _window;
 
     public void Load()
     {
         _zoomFactor = DefaultZoomFactor;
         _startWithWindows = true;
+        _reverseConversations = false;
         _window = null;
 
         if (!File.Exists(_filePath))
@@ -60,12 +64,14 @@ public sealed class SettingsStore
 
             _zoomFactor = NormalizeZoom(document.ZoomFactor ?? DefaultZoomFactor);
             _startWithWindows = document.StartWithWindows ?? true;
+            _reverseConversations = document.ReverseConversations ?? false;
             _window = document.Window;
         }
         catch (JsonException)
         {
             _zoomFactor = DefaultZoomFactor;
             _startWithWindows = true;
+            _reverseConversations = false;
             _window = null;
         }
     }
@@ -90,6 +96,17 @@ public sealed class SettingsStore
         }
 
         _startWithWindows = startWithWindows;
+        Save();
+    }
+
+    public void SetReverseConversations(bool reverseConversations)
+    {
+        if (_reverseConversations == reverseConversations)
+        {
+            return;
+        }
+
+        _reverseConversations = reverseConversations;
         Save();
     }
 
@@ -122,6 +139,7 @@ public sealed class SettingsStore
         {
             ZoomFactor = _zoomFactor,
             StartWithWindows = _startWithWindows,
+            ReverseConversations = _reverseConversations,
             Window = _window
         };
 
@@ -137,6 +155,8 @@ public sealed class SettingsStore
         public double? ZoomFactor { get; set; }
 
         public bool? StartWithWindows { get; set; }
+
+        public bool? ReverseConversations { get; set; }
 
         public WindowPlacement? Window { get; set; }
     }

@@ -44,6 +44,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\markdown-toggle.js" LogicalName="Kea.Assets.markdown-toggle.js" />
+    <EmbeddedResource Include="Assets\reverse-conversations.js" LogicalName="Kea.Assets.reverse-conversations.js" />
     <Resource Include="Assets\Kea.ico" />
     <Resource Include="Assets\Kea.png" />
   </ItemGroup>
