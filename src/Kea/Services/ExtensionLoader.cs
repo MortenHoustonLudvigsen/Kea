@@ -27,11 +27,11 @@ public sealed class ExtensionLoader
     {
         ExtensionsRoot = extensionsRoot ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Kea",
+            AppIdentity.DataFolderName,
             "Extensions");
         _storePath = storePath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Kea",
+            AppIdentity.DataFolderName,
             "extensions.json");
     }
 

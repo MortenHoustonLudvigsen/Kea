@@ -7,6 +7,7 @@ namespace Kea.Services;
 
 /// <summary>
 /// Keeps Gmail, Google Calendar, and Google sign-in hops inside the account WebView.
+/// Teams meeting links open in the Microsoft Teams app when that app is installed.
 /// Other http/https links, including Docs, Drive, Chat, and Meet, open in the default browser.
 /// </summary>
 public sealed class NavigationGuard
@@ -100,9 +101,17 @@ public sealed class NavigationGuard
     public void Detach(CoreWebView2 core)
     {
         ArgumentNullException.ThrowIfNull(core);
-        core.NavigationStarting -= OnNavigationStarting;
-        core.NewWindowRequested -= OnNewWindowRequested;
-        core.NavigationCompleted -= OnNavigationCompleted;
+        try
+        {
+            core.NavigationStarting -= OnNavigationStarting;
+            core.NewWindowRequested -= OnNewWindowRequested;
+            core.NavigationCompleted -= OnNavigationCompleted;
+        }
+        catch (Exception)
+        {
+            // The popup WebView can already be disposed when its window closes.
+        }
+
         _pendingExternal.TryRemove(core, out _);
         _downloadCores.TryRemove(core, out _);
     }
@@ -226,6 +235,11 @@ public sealed class NavigationGuard
             return;
         }
 
+        if (TryGetTeamsMeetingUri(uri, out var meetingUri) && TryOpenTeamsMeeting(meetingUri))
+        {
+            return;
+        }
+
         if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
             !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
@@ -246,11 +260,185 @@ public sealed class NavigationGuard
         }
     }
 
+    internal static bool IsTeamsMeetingLink(string? uriString) =>
+        Uri.TryCreate(uriString, UriKind.Absolute, out var uri) && TryGetTeamsMeetingUri(uri, out _);
+
+    internal static bool IsTeamsMeetingLink(Uri uri) =>
+        TryGetTeamsMeetingUri(uri, out _);
+
+    private static bool TryGetTeamsMeetingUri(Uri uri, out Uri meetingUri)
+    {
+        if (TryUnwrapGoogleRedirect(uri, out var redirected) &&
+            IsDirectTeamsMeetingLink(redirected))
+        {
+            meetingUri = redirected;
+            return true;
+        }
+
+        if (IsDirectTeamsMeetingLink(uri))
+        {
+            meetingUri = uri;
+            return true;
+        }
+
+        meetingUri = uri;
+        return false;
+    }
+
+    private static bool TryUnwrapGoogleRedirect(Uri uri, out Uri redirected)
+    {
+        redirected = uri;
+        if (!uri.Host.Equals("google.com", StringComparison.OrdinalIgnoreCase) &&
+            !uri.Host.Equals("www.google.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!uri.AbsolutePath.Equals("/url", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var query = uri.Query.TrimStart('?');
+        foreach (var part in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length != 2)
+            {
+                continue;
+            }
+
+            if (!pair[0].Equals("q", StringComparison.OrdinalIgnoreCase) &&
+                !pair[0].Equals("url", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var target = Uri.UnescapeDataString(pair[1].Replace('+', ' '));
+            if (Uri.TryCreate(target, UriKind.Absolute, out var parsed))
+            {
+                redirected = parsed;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDirectTeamsMeetingLink(Uri uri)
+    {
+        if (uri.Scheme.Equals("msteams", StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals("ms-teams", StringComparison.OrdinalIgnoreCase))
+        {
+            return IsTeamsMeetingPath(uri.AbsolutePath) || IsTeamsMeetingPath(uri.PathAndQuery);
+        }
+
+        if (!uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!IsTeamsHost(uri.Host))
+        {
+            return false;
+        }
+
+        if (IsTeamsMeetingPath(uri.AbsolutePath))
+        {
+            return true;
+        }
+
+        // Launcher pages carry the meeting path in the url query value.
+        var query = uri.Query;
+        return query.Contains("meetup-join", StringComparison.OrdinalIgnoreCase) ||
+               query.Contains("/meet/", StringComparison.OrdinalIgnoreCase) ||
+               query.Contains("%2Fmeet%2F", StringComparison.OrdinalIgnoreCase) ||
+               query.Contains("meetingjoin", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryOpenTeamsMeeting(Uri uri)
+    {
+        if (!IsDirectTeamsMeetingLink(uri) || !IsTeamsProtocolRegistered())
+        {
+            return false;
+        }
+
+        var launchUri = ToTeamsAppUri(uri);
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = launchUri,
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string ToTeamsAppUri(Uri uri)
+    {
+        if (uri.Scheme.Equals("msteams", StringComparison.OrdinalIgnoreCase) ||
+            uri.Scheme.Equals("ms-teams", StringComparison.OrdinalIgnoreCase))
+        {
+            return uri.AbsoluteUri;
+        }
+
+        return "msteams:" + uri.PathAndQuery;
+    }
+
+    private static bool IsTeamsProtocolRegistered()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(@"msteams\shell\open\command");
+            return key?.GetValue(null) is string command && command.Length > 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsTeamsHost(string host) =>
+        host.Equals("teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".teams.microsoft.com", StringComparison.OrdinalIgnoreCase) ||
+        host.Equals("teams.live.com", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".teams.live.com", StringComparison.OrdinalIgnoreCase) ||
+        host.Equals("teams.microsoft.us", StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith(".teams.microsoft.us", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTeamsMeetingPath(string path) =>
+        path.Contains("/l/meetup-join", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("/meet/", StringComparison.OrdinalIgnoreCase) ||
+        path.Contains("/l/meeting", StringComparison.OrdinalIgnoreCase);
+
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
         if (TryRequestWorkspaceSwitch(sender, e.Uri))
         {
             e.Cancel = true;
+            return;
+        }
+
+        if (IsTeamsMeetingLink(e.Uri))
+        {
+            e.Cancel = true;
+            if (sender is CoreWebView2 meetingCore && ExternalNavigationRequested is not null)
+            {
+                ExternalNavigationRequested.Invoke(
+                    this,
+                    new ExternalNavigationEventArgs(meetingCore, e.Uri));
+            }
+            else
+            {
+                OpenExternal(e.Uri);
+            }
+
             return;
         }
 
@@ -286,6 +474,13 @@ public sealed class NavigationGuard
             // from Gmail opens Calendar in that new Kea window. Other http(s)
             // windows stay in Kea until WebView2 reports whether the response
             // is a download.
+            if (IsTeamsMeetingLink(e.Uri))
+            {
+                e.Handled = true;
+                OpenExternal(e.Uri);
+                return;
+            }
+
             if (sender is CoreWebView2 opener && CanOpenInKeaWindow(e.Uri))
             {
                 var popup = await RequestPopupAsync(opener, e).ConfigureAwait(true);

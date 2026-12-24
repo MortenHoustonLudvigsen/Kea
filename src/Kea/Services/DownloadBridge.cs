@@ -46,7 +46,14 @@ public sealed class DownloadBridge
             return;
         }
 
-        core.DownloadStarting -= OnDownloadStarting;
+        try
+        {
+            core.DownloadStarting -= OnDownloadStarting;
+        }
+        catch (Exception)
+        {
+            // The popup WebView can already be disposed when its window closes.
+        }
     }
 
     private void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)

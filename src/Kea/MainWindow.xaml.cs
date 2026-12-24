@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private Guid? _visibleAccountId;
     private WorkspaceKind _visibleWorkspace = WorkspaceKind.Mail;
     private CoreWebView2? _watchedCore;
+    private readonly HashSet<Guid> _avatarCaptures = [];
     private readonly WindowResizeGrips _resizeGrips;
 
     public MainWindow()
@@ -268,7 +269,8 @@ public partial class MainWindow : Window
                     account.Id,
                     account.AccountName,
                     account.Color,
-                    account.Id == AccountStore.SelectedAccountId))
+                    account.Id == AccountStore.SelectedAccountId,
+                    AccountAvatarReader.TryLoadCached(account.Id)))
                 .ToList();
             ApplyHeaderChrome();
         }
@@ -559,6 +561,16 @@ public partial class MainWindow : Window
                 popup.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             }
 
+            // A blank new window can still become a Teams meeting. Keep it
+            // hidden until the first real navigation is known not to be Teams.
+            var deferReveal = IsBlankPopupUri(e.Request.Uri);
+            if (deferReveal)
+            {
+                popup.Opacity = 0;
+                popup.ShowInTaskbar = false;
+                popup.ShowActivated = false;
+            }
+
             popup.Show();
             await popup.InitializeAsync(e.Opener.Environment).ConfigureAwait(true);
 
@@ -577,14 +589,14 @@ public partial class MainWindow : Window
                 _notificationBridge.Attach(popupCore, account);
             }
 
-            popup.Closed += (_, _) =>
-            {
-                _navigationGuard.Detach(popupCore);
-                _downloadBridge.Detach(popupCore);
-                _notificationBridge.Detach(popupCore);
-                _popups.Remove(popup);
-            };
+            popup.Closing += (_, _) => DetachPopup(popupCore);
+            popup.Closed += (_, _) => _popups.Remove(popup);
             _popups.Add(popup);
+            if (deferReveal)
+            {
+                RevealPopupWhenSafe(popup, popupCore);
+            }
+
             e.SetPopup(popup.Core);
         }
         catch (Exception)
@@ -648,13 +660,8 @@ public partial class MainWindow : Window
             _navigationGuard.Attach(popupCore);
             _downloadBridge.Attach(popupCore);
             _notificationBridge.Attach(popupCore, account);
-            popup.Closed += (_, _) =>
-            {
-                _navigationGuard.Detach(popupCore);
-                _downloadBridge.Detach(popupCore);
-                _notificationBridge.Detach(popupCore);
-                _popups.Remove(popup);
-            };
+            popup.Closing += (_, _) => DetachPopup(popupCore);
+            popup.Closed += (_, _) => _popups.Remove(popup);
             _popups.Add(popup);
             popupCore.Navigate(url);
         }
@@ -737,7 +744,7 @@ public partial class MainWindow : Window
         if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
         {
             HideStatus();
-            _ = CaptureAccountEmailAsync(core);
+            _ = CaptureAccountIdentityAsync(core);
         }
     }
 
@@ -832,9 +839,9 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(() =>
         {
+            NavigationGuard.OpenExternal(e.Uri);
             var popup = _popups.FirstOrDefault(item => item.Core == e.Core);
             popup?.Close();
-            NavigationGuard.OpenExternal(e.Uri);
         });
     }
 
@@ -869,7 +876,7 @@ public partial class MainWindow : Window
             WatchVisibleNavigation(webView);
             if (webView.CoreWebView2 is CoreWebView2 core)
             {
-                _ = CaptureAccountEmailAsync(core);
+                _ = CaptureAccountIdentityAsync(core);
             }
         }
         catch (Exception ex)
@@ -947,8 +954,14 @@ public partial class MainWindow : Window
     {
         if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
         {
-            await CaptureAccountEmailAsync(core).ConfigureAwait(true);
+            await CaptureAccountIdentityAsync(core).ConfigureAwait(true);
         }
+    }
+
+    private async Task CaptureAccountIdentityAsync(CoreWebView2 core)
+    {
+        await CaptureAccountEmailAsync(core).ConfigureAwait(true);
+        await CaptureAccountAvatarAsync(core).ConfigureAwait(true);
     }
 
     private async Task CaptureAccountEmailAsync(CoreWebView2 core)
@@ -977,6 +990,38 @@ public partial class MainWindow : Window
             Title = _visibleWorkspace == WorkspaceKind.Calendar
                 ? $"Kea — {email} — Calendar"
                 : $"Kea — {email} — Gmail";
+        }
+    }
+
+    private async Task CaptureAccountAvatarAsync(CoreWebView2 core)
+    {
+        var accountId = FindAccountId(core);
+        if (accountId is null || !_avatarCaptures.Add(accountId.Value))
+        {
+            return;
+        }
+
+        try
+        {
+            for (var attempt = 0; attempt < 60; attempt++)
+            {
+                if (FindAccountId(core) is null)
+                {
+                    return;
+                }
+
+                if (await AccountAvatarReader.TryCaptureAsync(core, accountId.Value).ConfigureAwait(true))
+                {
+                    RefreshAccountList();
+                    return;
+                }
+
+                await Task.Delay(500).ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            _avatarCaptures.Remove(accountId.Value);
         }
     }
 
@@ -1010,6 +1055,56 @@ public partial class MainWindow : Window
 
         _views.Clear();
         _visibleAccountId = null;
+    }
+
+    private void DetachPopup(CoreWebView2 popupCore)
+    {
+        _navigationGuard.Detach(popupCore);
+        _downloadBridge.Detach(popupCore);
+        _notificationBridge.Detach(popupCore);
+    }
+
+    private static bool IsBlankPopupUri(string? uri) =>
+        string.IsNullOrWhiteSpace(uri) ||
+        uri.StartsWith("about:", StringComparison.OrdinalIgnoreCase);
+
+    private void RevealPopupWhenSafe(AuthPopupWindow popup, CoreWebView2 popupCore)
+    {
+        void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
+        {
+            if (IsBlankPopupUri(args.Uri) || NavigationGuard.IsTeamsMeetingLink(args.Uri))
+            {
+                return;
+            }
+
+            popupCore.NavigationStarting -= OnNavigationStarting;
+            RevealPopup(popup);
+        }
+
+        popupCore.NavigationStarting += OnNavigationStarting;
+        popup.Closing += (_, _) =>
+        {
+            try
+            {
+                popupCore.NavigationStarting -= OnNavigationStarting;
+            }
+            catch (Exception)
+            {
+                // The popup WebView can already be disposed when its window closes.
+            }
+        };
+    }
+
+    private static void RevealPopup(AuthPopupWindow popup)
+    {
+        if (!popup.IsVisible)
+        {
+            return;
+        }
+
+        popup.Opacity = 1;
+        popup.ShowInTaskbar = true;
+        popup.Activate();
     }
 
     private void DisposeView(WebView2 webView, bool detachMarkdown)
@@ -1134,6 +1229,17 @@ public partial class MainWindow : Window
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
+    private void OnHeaderIconMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        Close();
+    }
+
     private void SetHint(string? message)
     {
         if (string.IsNullOrWhiteSpace(message))
@@ -1145,8 +1251,27 @@ public partial class MainWindow : Window
         SetUpdateFooter(message, clickable: false, sticky: false);
     }
 
-    private sealed record AccountHeaderItem(Guid Id, string DisplayName, string Color, bool IsSelected)
+    private sealed class AccountHeaderItem(
+        Guid id,
+        string displayName,
+        string color,
+        bool isSelected,
+        ImageSource? avatar)
     {
+        public Guid Id { get; } = id;
+
+        public string DisplayName { get; } = displayName;
+
+        public string Color { get; } = color;
+
+        public bool IsSelected { get; } = isSelected;
+
+        public ImageSource? Avatar { get; } = avatar;
+
+        public Visibility AvatarVisibility => Avatar is null ? Visibility.Collapsed : Visibility.Visible;
+
+        public Visibility InitialVisibility => Avatar is null ? Visibility.Visible : Visibility.Collapsed;
+
         public string Initial =>
             string.IsNullOrWhiteSpace(DisplayName) ? "?" : DisplayName.Trim()[0].ToString().ToUpperInvariant();
     }

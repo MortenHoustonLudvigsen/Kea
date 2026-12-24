@@ -50,8 +50,16 @@ public sealed class NotificationBridge
     {
         ArgumentNullException.ThrowIfNull(core);
 
-        core.PermissionRequested -= OnPermissionRequested;
-        core.NotificationReceived -= OnNotificationReceived;
+        try
+        {
+            core.PermissionRequested -= OnPermissionRequested;
+            core.NotificationReceived -= OnNotificationReceived;
+        }
+        catch (Exception)
+        {
+            // The popup WebView can already be disposed when its window closes.
+        }
+
         _accounts.TryRemove(core, out _);
     }
 
