@@ -257,32 +257,14 @@
                 Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrushMuted}"
                 BorderThickness="0,1,0,0"
-                Padding="12,8">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right"
-                            Orientation="Horizontal"
-                            VerticalAlignment="Center">
-                    <Button x:Name="InstallUpdateButton"
-                            Content="Install"
-                            MinWidth="72"
-                            Margin="8,0,0,0"
-                            Padding="12,4"
-                            Click="OnInstallUpdateClick"
-                            AutomationProperties.Name="Install update" />
-                    <Button x:Name="DismissUpdateButton"
-                            Content="Later"
-                            MinWidth="72"
-                            Margin="8,0,0,0"
-                            Padding="12,4"
-                            Click="OnDismissUpdateClick"
-                            AutomationProperties.Name="Install later" />
-                </StackPanel>
-                <TextBlock x:Name="UpdateFooterText"
-                           VerticalAlignment="Center"
-                           TextWrapping="Wrap"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           Text="Kea is ready to install." />
-            </DockPanel>
+                Padding="12,8"
+                MouseLeftButtonUp="OnUpdateFooterClick"
+                AutomationProperties.Name="Update status">
+            <TextBlock x:Name="UpdateFooterText"
+                       VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       Foreground="{DynamicResource TextPrimaryBrush}"
+                       Text="Kea is ready to install." />
         </Border>
     </Grid>
     </Border>

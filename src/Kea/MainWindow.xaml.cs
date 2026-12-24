@@ -28,9 +28,9 @@ public partial class MainWindow : Window
     private readonly WinForms.NotifyIcon _trayIcon;
     private readonly DispatcherTimer _updateTimer;
     private bool _updateCheckInProgress;
-    private Version? _declinedUpdateVersion;
     private Version? _installPromptVersion;
     private string? _pendingUpdatePath;
+    private bool _updateOfferReady;
     private readonly DispatcherTimer _shapeTimer;
     private readonly List<AuthPopupWindow> _popups = [];
     private bool _exitRequested;
@@ -402,7 +402,7 @@ public partial class MainWindow : Window
         {
             if (manual)
             {
-                SetHint("Checking for updates…");
+                SetUpdateFooter("Checking for updates…", clickable: false);
             }
 
             var result = await _updateChecker.CheckAsync().ConfigureAwait(true);
@@ -415,41 +415,22 @@ public partial class MainWindow : Window
                     _updateChecker.PruneDownloadedUpdates();
                     if (manual)
                     {
-                        SetHint($"Kea {_updateChecker.CurrentVersion} is up to date.");
-                        MessageBox.Show(
-                            this,
-                            $"Kea {_updateChecker.CurrentVersion} is up to date.",
-                            "Kea",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Information);
+                        SetUpdateFooter($"Kea {_updateChecker.CurrentVersion} is up to date.", clickable: false);
                     }
                     break;
                 default:
                     if (manual)
                     {
-                        var message = result.Message ?? "Kea could not check for updates.";
-                        SetHint(message);
-                        MessageBox.Show(
-                            this,
-                            message,
-                            "Kea",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Warning);
+                        SetUpdateFooter(result.Message ?? "Kea could not check for updates.", clickable: false);
                     }
                     break;
             }
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             if (manual)
             {
-                SetHint("Kea could not check for updates.");
-                MessageBox.Show(
-                    this,
-                    ex.Message,
-                    "Kea",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                SetUpdateFooter("Kea could not check for updates.", clickable: false);
             }
         }
         finally
@@ -460,28 +441,11 @@ public partial class MainWindow : Window
 
     private async Task PrepareAndOfferUpdateAsync(UpdateInfo update, bool manual)
     {
-        if (!manual && _declinedUpdateVersion == update.Version)
-        {
-            return;
-        }
-
         if (string.IsNullOrWhiteSpace(update.DownloadUrl))
         {
-            if (!manual)
+            if (manual)
             {
-                return;
-            }
-
-            RestoreFromTray();
-            var open = MessageBox.Show(
-                this,
-                "The latest release does not include Kea.exe. Open the GitHub Releases page?",
-                "Kea update",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (open == MessageBoxResult.Yes)
-            {
-                UpdateChecker.OpenReleasePage(update.ReleaseUrl);
+                SetUpdateFooter("The latest release does not include Kea.exe.", clickable: false);
             }
 
             return;
@@ -490,33 +454,19 @@ public partial class MainWindow : Window
         var downloadedPath = _updateChecker.TryGetDownloadedUpdate(update);
         if (downloadedPath is null)
         {
-            if (manual)
-            {
-                SetHint("Downloading update…");
-            }
-
+            SetUpdateFooter("Downloading update…", clickable: false);
             try
             {
                 downloadedPath = await _updateChecker.DownloadUpdateAsync(update).ConfigureAwait(true);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                if (manual)
-                {
-                    SetHint("The update could not be downloaded.");
-                    MessageBox.Show(
-                        this,
-                        ex.Message,
-                        "Kea",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
-                }
-
+                SetUpdateFooter("The update could not be downloaded.", clickable: false);
                 return;
             }
         }
 
-        if (!manual && _installPromptVersion == update.Version && UpdateFooter.Visibility == Visibility.Visible)
+        if (!manual && _installPromptVersion == update.Version && _updateOfferReady)
         {
             return;
         }
@@ -529,40 +479,35 @@ public partial class MainWindow : Window
         _installPromptVersion = update.Version;
         _pendingUpdatePath = downloadedPath;
         RestoreFromTray();
-        UpdateFooterText.Text = $"Kea {update.Version} is ready to install.";
-        UpdateFooter.Visibility = Visibility.Visible;
-        QueueWindowShape();
+        SetUpdateFooter($"Kea {update.Version} is ready to install.", clickable: true);
     }
 
-    private void OnInstallUpdateClick(object sender, RoutedEventArgs e)
+    private void OnUpdateFooterClick(object sender, MouseButtonEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(_pendingUpdatePath))
+        if (!_updateOfferReady || string.IsNullOrWhiteSpace(_pendingUpdatePath))
         {
             return;
         }
 
         try
         {
-            SetHint("Installing update…");
+            SetUpdateFooter("Installing update…", clickable: false);
             UpdateChecker.StartReplaceAndRestart(_pendingUpdatePath);
             RequestExit();
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            SetHint("The update could not be installed.");
-            MessageBox.Show(
-                this,
-                ex.Message,
-                "Kea",
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            SetUpdateFooter("The update could not be installed.", clickable: false);
         }
     }
 
-    private void OnDismissUpdateClick(object sender, RoutedEventArgs e)
+    private void SetUpdateFooter(string message, bool clickable)
     {
-        _declinedUpdateVersion = _installPromptVersion;
-        UpdateFooter.Visibility = Visibility.Collapsed;
+        _updateOfferReady = clickable;
+        UpdateFooterText.Text = message;
+        UpdateFooter.Cursor = clickable ? Cursors.Hand : Cursors.Arrow;
+        UpdateFooter.Visibility = Visibility.Visible;
+        UpdateFooter.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, message);
         QueueWindowShape();
     }
 
