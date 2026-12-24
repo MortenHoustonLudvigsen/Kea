@@ -56,15 +56,16 @@ internal static class AccountAvatarReader
           };
           const accountLabel = (el) => {
             const label = (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('href') || '');
-            return /google account|google-konto|signoutoptions|@/i.test(label)
+            return /google account|google-konto|signoutoptions/i.test(label)
               && !/help|support|hjælp/i.test(label);
           };
+          const largerSrc = (src) => (src || '').replace(/=s\d+/i, '=s128').replace(/\/s\d+-c\//i, '/s128-c/');
           const chip = [...document.querySelectorAll('img.gbii, img.gb_4')].find(loaded);
-          if (chip) return pack(chip, bestSrc(chip));
+          if (chip) return pack(chip, largerSrc(bestSrc(chip)));
           const accounts = [...document.querySelectorAll('a, button, div[role="button"]')].filter(accountLabel);
           for (const account of accounts) {
             const img = [...account.querySelectorAll('img')].find(loaded);
-            if (img) return pack(img, bestSrc(img));
+            if (img) return pack(img, largerSrc(bestSrc(img)));
             if (account.querySelector('img')) continue;
             const box = account.getBoundingClientRect();
             if (box.width >= 16 && box.height >= 16 && box.width <= 64 && box.height <= 64
@@ -121,15 +122,21 @@ internal static class AccountAvatarReader
             return false;
         }
 
-        // Screenshot the avatar Gmail already drew. That is the photo, or the
-        // letter image Google creates when the account has no photo.
-        // A blank white capture is not an avatar: keep looking, and do not
-        // overwrite a photo that is already cached.
-        byte[]? bytes = await TryCaptureElementAsync(core, hit).ConfigureAwait(true);
-
-        if (!IsUsableAvatar(bytes) && !string.IsNullOrWhiteSpace(hit.Src))
+        // Prefer the picture Gmail already loaded for the account chip. That is
+        // the photo, or the letter image Google creates when there is no photo.
+        // A screenshot is only a fallback: on a wide Gmail header it can clip
+        // nearby chrome such as the status chip instead of the avatar.
+        byte[]? bytes = null;
+        var downloaded = false;
+        if (!string.IsNullOrWhiteSpace(hit.Src))
         {
             bytes = await TryDownloadAsync(core, hit.Src).ConfigureAwait(true);
+            downloaded = IsUsableAvatar(bytes);
+        }
+
+        if (!downloaded)
+        {
+            bytes = await TryCaptureElementAsync(core, hit).ConfigureAwait(true);
         }
 
         var path = CachePath(accountId);
@@ -138,6 +145,12 @@ internal static class AccountAvatarReader
             // Keep a photo that is already on disk. A blank capture must never
             // replace it, and the header can keep showing that photo.
             return TryLoadCached(accountId) is not null;
+        }
+
+        if (!downloaded && File.Exists(path) && IsPhotoAvatarFile(path) && !IsPhotoAvatar(bytes!))
+        {
+            // A wrong screenshot must not replace a cached photo.
+            return true;
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -289,6 +302,65 @@ internal static class AccountAvatarReader
         bitmap.PixelWidth >= 16 &&
         bitmap.PixelHeight >= 16 &&
         !IsBlankAvatar(bitmap);
+
+    private static bool IsPhotoAvatarFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) && IsPhotoAvatar(File.ReadAllBytes(path));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsPhotoAvatar(byte[] bytes)
+    {
+        if (TryLoadImage(bytes) is not BitmapSource bitmap || IsBlankAvatar(bitmap))
+        {
+            return false;
+        }
+
+        try
+        {
+            var converted = bitmap.Format == PixelFormats.Bgra32
+                ? bitmap
+                : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+            var width = converted.PixelWidth;
+            var height = converted.PixelHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return false;
+            }
+
+            var stride = width * 4;
+            var pixels = new byte[stride * height];
+            converted.CopyPixels(pixels, stride, 0);
+
+            var colors = new HashSet<int>();
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i + 3] < 16)
+                {
+                    continue;
+                }
+
+                var key = (pixels[i] >> 3) | ((pixels[i + 1] >> 3) << 5) | ((pixels[i + 2] >> 3) << 10);
+                colors.Add(key);
+                if (colors.Count >= 24)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     private static bool IsBlankAvatar(BitmapSource bitmap)
     {
