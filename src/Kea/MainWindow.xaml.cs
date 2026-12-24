@@ -20,6 +20,7 @@ namespace Kea;
 public partial class MainWindow : Window
 {
     private readonly Dictionary<Guid, AccountViews> _views = [];
+    private readonly SemaphoreSlim _viewGate = new(1, 1);
     private readonly NavigationGuard _navigationGuard = new();
     private readonly NotificationBridge _notificationBridge = new();
     private readonly DownloadBridge _downloadBridge;
@@ -48,6 +49,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<Guid, int> _unreadByAccount = [];
     private LaunchRequest? _queuedLaunch;
     private bool _readyForLaunch;
+    private int _warmGeneration;
+    private bool _closed;
 
     public MainWindow()
         : this(new AccountStore(), new ProfileHost(), LoadSettings())
@@ -250,6 +253,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _closed = true;
+        _warmGeneration++;
         AccountStore.Changed -= OnAccountStoreChanged;
         _navigationGuard.WorkspaceSwitchRequested -= OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested -= OnPopupRequested;
@@ -300,6 +305,7 @@ public partial class MainWindow : Window
             await HandleLaunchAsync(queued).ConfigureAwait(true);
         }
 
+        QueueWarmInactiveAccounts();
         _ = CheckForUpdatesAsync(manual: false);
         _updateTimer.Start();
     }
@@ -426,6 +432,8 @@ public partial class MainWindow : Window
         {
             await EnsureVisibleAccountAsync(next, WorkspaceKind.Mail).ConfigureAwait(true);
         }
+
+        QueueWarmInactiveAccounts();
     }
 
     private async Task ToggleMarkdownCoreAsync()
@@ -924,11 +932,20 @@ public partial class MainWindow : Window
     private async Task EnsureVisibleAccountAsync(Account account, WorkspaceKind workspace)
     {
         workspace = WorkspaceKind.Mail;
-        ShowStatus("Loading Gmail…");
+        var mailAlreadyLoaded =
+            _views.TryGetValue(account.Id, out var readyViews) &&
+            readyViews.Mail.CoreWebView2 is CoreWebView2 readyCore &&
+            IsLoadedSource(readyCore.Source);
+
+        if (!mailAlreadyLoaded)
+        {
+            ShowStatus("Loading Gmail…");
+        }
 
         try
         {
             if (_visibleAccountId is Guid previousId &&
+                previousId != account.Id &&
                 _views.TryGetValue(previousId, out var previous))
             {
                 previous.Mail.Visibility = Visibility.Collapsed;
@@ -948,6 +965,8 @@ public partial class MainWindow : Window
             {
                 _ = CaptureAccountIdentityAsync(core);
             }
+
+            QueueWarmInactiveAccounts();
         }
         catch (Exception ex)
         {
@@ -963,19 +982,112 @@ public partial class MainWindow : Window
 
     private async Task<AccountViews> GetOrCreateViewsAsync(Account account)
     {
-        if (_views.TryGetValue(account.Id, out var existing))
+        await _viewGate.WaitAsync().ConfigureAwait(true);
+        try
         {
-            return existing;
+            if (_closed)
+            {
+                throw new ObjectDisposedException(nameof(MainWindow));
+            }
+
+            if (_views.TryGetValue(account.Id, out var existing))
+            {
+                return existing;
+            }
+
+            var mail = CreateHostedWebView();
+            var calendar = CreateHostedWebView();
+            var views = new AccountViews(mail, calendar);
+            _views[account.Id] = views;
+
+            try
+            {
+                await InitializeViewAsync(mail, account, WorkspaceKind.Mail, attachExtensions: true).ConfigureAwait(true);
+                await InitializeViewAsync(calendar, account, WorkspaceKind.Calendar, attachExtensions: false).ConfigureAwait(true);
+                return views;
+            }
+            catch
+            {
+                _views.Remove(account.Id);
+                DisposeView(mail, detachMarkdown: true);
+                DisposeView(calendar, detachMarkdown: false);
+                throw;
+            }
+        }
+        finally
+        {
+            _viewGate.Release();
+        }
+    }
+
+    private void QueueWarmInactiveAccounts()
+    {
+        if (_closed)
+        {
+            return;
         }
 
-        var mail = CreateHostedWebView();
-        var calendar = CreateHostedWebView();
-        var views = new AccountViews(mail, calendar);
-        _views[account.Id] = views;
+        var generation = ++_warmGeneration;
+        _ = WarmInactiveAccountsAsync(generation);
+    }
 
-        await InitializeViewAsync(mail, account, WorkspaceKind.Mail, attachExtensions: true).ConfigureAwait(true);
-        await InitializeViewAsync(calendar, account, WorkspaceKind.Calendar, attachExtensions: false).ConfigureAwait(true);
-        return views;
+    private async Task WarmInactiveAccountsAsync(int generation)
+    {
+        try
+        {
+            await WaitForVisibleMailAsync(generation).ConfigureAwait(true);
+            foreach (var account in AccountStore.Accounts.ToArray())
+            {
+                if (_closed || generation != _warmGeneration)
+                {
+                    return;
+                }
+
+                if (account.Id == _visibleAccountId && _views.ContainsKey(account.Id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    await GetOrCreateViewsAsync(account).ConfigureAwait(true);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                    // A later switch can retry this account. Keep warming the rest.
+                }
+            }
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task WaitForVisibleMailAsync(int generation)
+    {
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            if (_closed || generation != _warmGeneration)
+            {
+                return;
+            }
+
+            if (_visibleAccountId is Guid id &&
+                GetView(id, WorkspaceKind.Mail)?.CoreWebView2 is CoreWebView2 core &&
+                IsLoadedSource(core.Source))
+            {
+                return;
+            }
+
+            await Task.Delay(250).ConfigureAwait(true);
+        }
     }
 
     private WebView2 CreateHostedWebView()
