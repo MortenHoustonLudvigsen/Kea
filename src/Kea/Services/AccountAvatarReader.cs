@@ -86,7 +86,13 @@ internal static class AccountAvatarReader
     public static ImageSource? TryLoadCached(Guid accountId)
     {
         var path = CachePath(accountId);
-        return File.Exists(path) ? TryLoadImage(path) : null;
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var image = TryLoadImage(path);
+        return image is BitmapSource bitmap && !IsBlankAvatar(bitmap) ? image : null;
     }
 
     public static async Task<bool> TryCaptureAsync(CoreWebView2 core, Guid accountId)
@@ -117,15 +123,16 @@ internal static class AccountAvatarReader
 
         // Screenshot the avatar Gmail already drew. That is the photo, or the
         // letter image Google creates when the account has no photo.
+        // A blank white capture is not an avatar: keep looking, and do not
+        // overwrite a photo that is already cached.
         byte[]? bytes = await TryCaptureElementAsync(core, hit).ConfigureAwait(true);
 
-        if ((bytes is null || bytes.Length < 32 || !LooksLikeImage(bytes)) &&
-            !string.IsNullOrWhiteSpace(hit.Src))
+        if (!IsUsableAvatar(bytes) && !string.IsNullOrWhiteSpace(hit.Src))
         {
             bytes = await TryDownloadAsync(core, hit.Src).ConfigureAwait(true);
         }
 
-        if (bytes is null || bytes.Length < 32 || !LooksLikeImage(bytes))
+        if (!IsUsableAvatar(bytes))
         {
             return false;
         }
@@ -133,10 +140,10 @@ internal static class AccountAvatarReader
         var path = CachePath(accountId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
-        await File.WriteAllBytesAsync(temp, bytes).ConfigureAwait(true);
+        await File.WriteAllBytesAsync(temp, bytes!).ConfigureAwait(true);
         File.Copy(temp, path, overwrite: true);
         File.Delete(temp);
-        return TryLoadImage(path) is not null;
+        return TryLoadCached(accountId) is not null;
     }
 
     private static async Task<byte[]?> TryDownloadAsync(CoreWebView2 core, string src)
@@ -238,6 +245,78 @@ internal static class AccountAvatarReader
         catch (Exception)
         {
             return null;
+        }
+    }
+
+    private static ImageSource? TryLoadImage(byte[] bytes)
+    {
+        try
+        {
+            using var stream = new MemoryStream(bytes, writable: false);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = stream;
+            image.EndInit();
+            image.Freeze();
+            return image.PixelWidth > 0 ? image : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsUsableAvatar(byte[]? bytes) =>
+        bytes is { Length: >= 32 } &&
+        LooksLikeImage(bytes) &&
+        TryLoadImage(bytes) is BitmapSource bitmap &&
+        bitmap.PixelWidth >= 16 &&
+        bitmap.PixelHeight >= 16 &&
+        !IsBlankAvatar(bitmap);
+
+    private static bool IsBlankAvatar(BitmapSource bitmap)
+    {
+        try
+        {
+            var converted = bitmap.Format == PixelFormats.Bgra32
+                ? bitmap
+                : new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+            var width = converted.PixelWidth;
+            var height = converted.PixelHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return true;
+            }
+
+            var stride = width * 4;
+            var pixels = new byte[stride * height];
+            converted.CopyPixels(pixels, stride, 0);
+
+            var counted = 0;
+            var nearWhite = 0;
+            var transparent = 0;
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                var alpha = pixels[i + 3];
+                counted++;
+                if (alpha < 16)
+                {
+                    transparent++;
+                    continue;
+                }
+
+                if (pixels[i] >= 245 && pixels[i + 1] >= 245 && pixels[i + 2] >= 245)
+                {
+                    nearWhite++;
+                }
+            }
+
+            return counted == 0 || transparent + nearWhite >= counted * 0.97;
+        }
+        catch (Exception)
+        {
+            return true;
         }
     }
 
