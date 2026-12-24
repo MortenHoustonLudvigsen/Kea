@@ -132,18 +132,33 @@ internal static class AccountAvatarReader
             bytes = await TryDownloadAsync(core, hit.Src).ConfigureAwait(true);
         }
 
+        var path = CachePath(accountId);
         if (!IsUsableAvatar(bytes))
         {
-            return false;
+            // Keep a photo that is already on disk. A blank capture must never
+            // replace it, and the header can keep showing that photo.
+            return TryLoadCached(accountId) is not null;
         }
 
-        var path = CachePath(accountId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var previous = File.Exists(path) ? await File.ReadAllBytesAsync(path).ConfigureAwait(true) : null;
         var temp = path + ".tmp";
         await File.WriteAllBytesAsync(temp, bytes!).ConfigureAwait(true);
         File.Copy(temp, path, overwrite: true);
         File.Delete(temp);
-        return TryLoadCached(accountId) is not null;
+        if (TryLoadCached(accountId) is not null)
+        {
+            return true;
+        }
+
+        if (previous is not null)
+        {
+            await File.WriteAllBytesAsync(path, previous).ConfigureAwait(true);
+            return TryLoadCached(accountId) is not null;
+        }
+
+        File.Delete(path);
+        return false;
     }
 
     private static async Task<byte[]?> TryDownloadAsync(CoreWebView2 core, string src)
