@@ -1,8 +1,12 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using Kea.Models;
 using Kea.Services;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using DrawingIcon = System.Drawing.SystemIcons;
 using WinForms = System.Windows.Forms;
@@ -11,15 +15,20 @@ namespace Kea;
 
 public partial class MainWindow : Window
 {
-    private readonly Dictionary<Guid, WebView2> _webViews = [];
+    private readonly Dictionary<Guid, AccountViews> _views = [];
     private readonly NavigationGuard _navigationGuard = new();
     private readonly NotificationBridge _notificationBridge = new();
     private readonly MarkdownComposer _markdownComposer = new();
     private readonly ExtensionLoader _extensionLoader = new();
+    private readonly UpdateChecker _updateChecker = new();
     private readonly WinForms.NotifyIcon _trayIcon;
+    private bool _updateCheckInProgress;
+    private readonly List<AuthPopupWindow> _popups = [];
     private bool _exitRequested;
     private bool _suppressSelection;
     private Guid? _visibleAccountId;
+    private WorkspaceKind _visibleWorkspace = WorkspaceKind.Mail;
+    private CoreWebView2? _watchedCore;
 
     public MainWindow()
         : this(new AccountStore(), new ProfileHost())
@@ -30,11 +39,16 @@ public partial class MainWindow : Window
     {
         AccountStore = accountStore ?? throw new ArgumentNullException(nameof(accountStore));
         ProfileHost = profileHost ?? throw new ArgumentNullException(nameof(profileHost));
+        ProfileHost.AreBrowserExtensionsEnabled = true;
 
         InitializeComponent();
 
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
+        _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
+        _navigationGuard.PopupRequested += OnPopupRequested;
+        _notificationBridge.Activated += OnNotificationActivated;
+        _markdownComposer.StatusChanged += OnMarkdownStatusChanged;
         Loaded += OnLoaded;
     }
 
@@ -52,13 +66,16 @@ public partial class MainWindow : Window
 
     public ExtensionLoader ExtensionLoader => _extensionLoader;
 
-    /// <summary>The WebView currently shown for the selected account, if initialized.</summary>
+    /// <summary>The WebView currently shown for the selected account and workspace, if initialized.</summary>
     public WebView2? ActiveWebView =>
-        _visibleAccountId is Guid id && _webViews.TryGetValue(id, out var webView)
-            ? webView
-            : null;
+        _visibleAccountId is Guid id ? GetView(id, _visibleWorkspace) : null;
 
     public async Task ShowAccountAsync(Guid accountId)
+    {
+        await ShowAccountAsync(accountId, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+    }
+
+    public async Task ShowAccountAsync(Guid accountId, WorkspaceKind workspace)
     {
         var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == accountId);
         if (account is null)
@@ -71,7 +88,12 @@ public partial class MainWindow : Window
             AccountStore.Select(accountId);
         }
 
-        await EnsureVisibleAccountAsync(account).ConfigureAwait(true);
+        if (AccountStore.SelectedWorkspace != workspace)
+        {
+            AccountStore.SelectWorkspace(workspace);
+        }
+
+        await EnsureVisibleAccountAsync(account, workspace).ConfigureAwait(true);
         RefreshAccountList();
     }
 
@@ -112,6 +134,12 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         AccountStore.Changed -= OnAccountStoreChanged;
+        _navigationGuard.WorkspaceSwitchRequested -= OnWorkspaceSwitchRequested;
+        _navigationGuard.PopupRequested -= OnPopupRequested;
+        _notificationBridge.Activated -= OnNotificationActivated;
+        _markdownComposer.StatusChanged -= OnMarkdownStatusChanged;
+        ClosePopups();
+        UnwatchVisibleNavigation();
         DisposeWebViews();
         ProfileHost.Dispose();
         _trayIcon.Dispose();
@@ -121,13 +149,18 @@ public partial class MainWindow : Window
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
+        _notificationBridge.RegisterDesktopNotifications();
         AccountStore.Load();
+        _extensionLoader.Load();
         RefreshAccountList();
+        UpdateWorkspaceButtons();
 
         if (AccountStore.SelectedAccount is Account selected)
         {
-            await EnsureVisibleAccountAsync(selected).ConfigureAwait(true);
+            await EnsureVisibleAccountAsync(selected, AccountStore.SelectedWorkspace).ConfigureAwait(true);
         }
+
+        _ = CheckForUpdatesAsync(manual: false);
     }
 
     private void OnAccountStoreChanged(object? sender, EventArgs e)
@@ -162,13 +195,13 @@ public partial class MainWindow : Window
             AccountStore.Select(account.Id);
         }
 
-        await EnsureVisibleAccountAsync(account).ConfigureAwait(true);
+        await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
     }
 
     private async void OnAddAccountClick(object sender, RoutedEventArgs e)
     {
         var account = AccountStore.Add();
-        await EnsureVisibleAccountAsync(account).ConfigureAwait(true);
+        await EnsureVisibleAccountAsync(account, AccountStore.SelectedWorkspace).ConfigureAwait(true);
     }
 
     private async void OnRemoveAccountClick(object sender, RoutedEventArgs e)
@@ -180,7 +213,7 @@ public partial class MainWindow : Window
 
         var result = MessageBox.Show(
             this,
-            $"Remove {account.DisplayName}? The Gmail profile folder is kept on disk in this version.",
+            $"Remove {account.DisplayName}? The Gmail and Calendar profile folder is kept on disk in this version.",
             "Remove account",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -196,42 +229,348 @@ public partial class MainWindow : Window
 
         if (AccountStore.SelectedAccount is Account next)
         {
-            await EnsureVisibleAccountAsync(next).ConfigureAwait(true);
+            await EnsureVisibleAccountAsync(next, AccountStore.SelectedWorkspace).ConfigureAwait(true);
+        }
+    }
+
+    private async void OnMailClick(object sender, RoutedEventArgs e)
+    {
+        if (AccountStore.SelectedAccount is Account account)
+        {
+            await ShowAccountAsync(account.Id, WorkspaceKind.Mail).ConfigureAwait(true);
+        }
+    }
+
+    private async void OnCalendarClick(object sender, RoutedEventArgs e)
+    {
+        if (AccountStore.SelectedAccount is Account account)
+        {
+            await ShowAccountAsync(account.Id, WorkspaceKind.Calendar).ConfigureAwait(true);
         }
     }
 
     private async void OnMarkdownClick(object sender, RoutedEventArgs e)
     {
+        if (_visibleWorkspace != WorkspaceKind.Mail)
+        {
+            HintText.Text = "Markdown compose is available in Gmail.";
+            return;
+        }
+
         await _markdownComposer.ToggleAsync(ActiveWebView?.CoreWebView2).ConfigureAwait(true);
+    }
+
+    private async void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.M &&
+            Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Shift) &&
+            _visibleWorkspace == WorkspaceKind.Mail)
+        {
+            e.Handled = true;
+            await _markdownComposer.ToggleAsync(ActiveWebView?.CoreWebView2).ConfigureAwait(true);
+        }
     }
 
     private void OnExtensionsClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new ExtensionsPlaceholderWindow
+        var dialog = new ExtensionsWindow(_extensionLoader, ActiveWebView?.CoreWebView2)
         {
             Owner = this
         };
         dialog.ShowDialog();
     }
 
-    private async Task EnsureVisibleAccountAsync(Account account)
+    private async void OnCheckForUpdatesClick(object sender, RoutedEventArgs e)
     {
-        ShowStatus("Loading Gmail…");
+        await CheckForUpdatesAsync(manual: true).ConfigureAwait(true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_updateCheckInProgress)
+        {
+            return;
+        }
+
+        _updateCheckInProgress = true;
+        try
+        {
+            if (manual)
+            {
+                HintText.Text = "Checking for updates…";
+            }
+
+            var result = await _updateChecker.CheckAsync().ConfigureAwait(true);
+            switch (result.Status)
+            {
+                case UpdateCheckStatus.Available when result.Update is UpdateInfo update:
+                    await OfferUpdateAsync(update).ConfigureAwait(true);
+                    break;
+                case UpdateCheckStatus.Current:
+                    if (manual)
+                    {
+                        HintText.Text = $"Kea {_updateChecker.CurrentVersion} is up to date.";
+                        MessageBox.Show(
+                            this,
+                            $"Kea {_updateChecker.CurrentVersion} is up to date.",
+                            "Kea",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                    }
+                    break;
+                default:
+                    if (manual)
+                    {
+                        var message = result.Message ?? "Kea could not check for updates.";
+                        HintText.Text = message;
+                        MessageBox.Show(
+                            this,
+                            message,
+                            "Kea",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Warning);
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            if (manual)
+            {
+                HintText.Text = "Kea could not check for updates.";
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    "Kea",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        finally
+        {
+            _updateCheckInProgress = false;
+        }
+    }
+
+    private async Task OfferUpdateAsync(UpdateInfo update)
+    {
+        RestoreFromTray();
+        var choice = MessageBox.Show(
+            this,
+            $"Kea {update.Version} is available. You are running {_updateChecker.CurrentVersion}. Install the update now?",
+            "Kea update",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Information);
+
+        if (choice != MessageBoxResult.Yes)
+        {
+            HintText.Text = $"Kea {update.Version} is available.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(update.InstallerUrl))
+        {
+            var open = MessageBox.Show(
+                this,
+                "The latest release does not include KeaSetup.exe. Open the GitHub Releases page?",
+                "Kea update",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (open == MessageBoxResult.Yes)
+            {
+                UpdateChecker.OpenReleasePage(update.ReleaseUrl);
+            }
+
+            return;
+        }
+
+        try
+        {
+            HintText.Text = "Downloading update…";
+            var installerPath = await _updateChecker.DownloadInstallerAsync(update).ConfigureAwait(true);
+            HintText.Text = "Starting the installer…";
+            UpdateChecker.LaunchInstaller(installerPath);
+            RequestExit();
+        }
+        catch (Exception ex)
+        {
+            HintText.Text = "The update could not be installed.";
+            MessageBox.Show(
+                this,
+                ex.Message,
+                "Kea",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private async void OnPopupRequested(object? sender, PopupRequestedEventArgs e)
+    {
+        try
+        {
+            var popup = new AuthPopupWindow
+            {
+                Owner = this
+            };
+            ApplyPopupFeatures(popup, e.Request.WindowFeatures);
+            popup.Show();
+            await popup.InitializeAsync(e.Opener.Environment).ConfigureAwait(true);
+
+            if (popup.Core is null)
+            {
+                popup.Close();
+                e.SetPopup(null);
+                return;
+            }
+
+            _navigationGuard.Attach(popup.Core);
+            popup.Closed += (_, _) =>
+            {
+                if (popup.Core is not null)
+                {
+                    _navigationGuard.Detach(popup.Core);
+                }
+
+                _popups.Remove(popup);
+            };
+            _popups.Add(popup);
+            e.SetPopup(popup.Core);
+        }
+        catch (Exception)
+        {
+            e.SetPopup(null);
+        }
+    }
+
+    private static void ApplyPopupFeatures(Window popup, CoreWebView2WindowFeatures features)
+    {
+        if (features.HasSize)
+        {
+            if (features.Width > 0)
+            {
+                popup.Width = features.Width;
+            }
+
+            if (features.Height > 0)
+            {
+                popup.Height = features.Height;
+            }
+        }
+
+        if (features.HasPosition)
+        {
+            popup.WindowStartupLocation = WindowStartupLocation.Manual;
+            popup.Left = features.Left;
+            popup.Top = features.Top;
+        }
+    }
+
+    private void ClosePopups()
+    {
+        foreach (var popup in _popups.ToArray())
+        {
+            popup.Close();
+        }
+
+        _popups.Clear();
+    }
+
+    private void WatchVisibleNavigation(WebView2 webView)
+    {
+        UnwatchVisibleNavigation();
+        if (webView.CoreWebView2 is not CoreWebView2 core)
+        {
+            HideStatus();
+            return;
+        }
+
+        _watchedCore = core;
+        core.NavigationCompleted += OnVisibleNavigationCompleted;
+        if (IsLoadedSource(core.Source))
+        {
+            HideStatus();
+        }
+    }
+
+    private void UnwatchVisibleNavigation()
+    {
+        if (_watchedCore is null)
+        {
+            return;
+        }
+
+        _watchedCore.NavigationCompleted -= OnVisibleNavigationCompleted;
+        _watchedCore = null;
+    }
+
+    private void OnVisibleNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
+        {
+            HideStatus();
+        }
+    }
+
+    private static bool IsLoadedSource(string? source) =>
+        !string.IsNullOrWhiteSpace(source) &&
+        !source.StartsWith("about:", StringComparison.OrdinalIgnoreCase);
+
+    private async void OnWorkspaceSwitchRequested(object? sender, WorkspaceNavigationEventArgs e)
+    {
+        var accountId = FindAccountId(e.Core);
+        if (accountId is null)
+        {
+            return;
+        }
+
+        await Dispatcher.InvokeAsync(() => ShowAccountAsync(accountId.Value, e.Workspace)).Task.Unwrap().ConfigureAwait(true);
+
+        if (!string.IsNullOrWhiteSpace(e.Uri) &&
+            GetView(accountId.Value, e.Workspace)?.CoreWebView2 is CoreWebView2 target &&
+            !string.Equals(target.Source, e.Uri, StringComparison.OrdinalIgnoreCase))
+        {
+            target.Navigate(e.Uri);
+        }
+    }
+
+    private void OnNotificationActivated(object? sender, NotificationActivatedEventArgs e)
+    {
+        Dispatcher.BeginInvoke(async () =>
+        {
+            RestoreFromTray();
+            await ShowAccountAsync(e.AccountId, e.Workspace).ConfigureAwait(true);
+        });
+    }
+
+    private void OnMarkdownStatusChanged(object? sender, string message)
+    {
+        Dispatcher.BeginInvoke(() => HintText.Text = message);
+    }
+
+    private async Task EnsureVisibleAccountAsync(Account account, WorkspaceKind workspace)
+    {
+        ShowStatus(workspace == WorkspaceKind.Calendar ? "Loading Calendar…" : "Loading Gmail…");
 
         try
         {
             if (_visibleAccountId is Guid previousId &&
-                previousId != account.Id &&
-                _webViews.TryGetValue(previousId, out var previous))
+                _views.TryGetValue(previousId, out var previous))
             {
-                previous.Visibility = Visibility.Collapsed;
+                previous.Mail.Visibility = Visibility.Collapsed;
+                previous.Calendar.Visibility = Visibility.Collapsed;
             }
 
-            var webView = await GetOrCreateWebViewAsync(account).ConfigureAwait(true);
+            var views = await GetOrCreateViewsAsync(account).ConfigureAwait(true);
+            var webView = workspace == WorkspaceKind.Calendar ? views.Calendar : views.Mail;
             webView.Visibility = Visibility.Visible;
             _visibleAccountId = account.Id;
-            Title = $"Kea — {account.DisplayName}";
-            HideStatus();
+            _visibleWorkspace = workspace;
+            Title = workspace == WorkspaceKind.Calendar
+                ? $"Kea — {account.DisplayName} — Calendar"
+                : $"Kea — {account.DisplayName} — Gmail";
+            MarkdownButton.IsEnabled = workspace == WorkspaceKind.Mail;
+            UpdateWorkspaceButtons();
+            WatchVisibleNavigation(webView);
         }
         catch (Exception ex)
         {
@@ -245,20 +584,39 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task<WebView2> GetOrCreateWebViewAsync(Account account)
+    private async Task<AccountViews> GetOrCreateViewsAsync(Account account)
     {
-        if (_webViews.TryGetValue(account.Id, out var existing))
+        if (_views.TryGetValue(account.Id, out var existing))
         {
             return existing;
         }
 
+        var mail = CreateHostedWebView();
+        var calendar = CreateHostedWebView();
+        var views = new AccountViews(mail, calendar);
+        _views[account.Id] = views;
+
+        await InitializeViewAsync(mail, account, WorkspaceKind.Mail, attachExtensions: true).ConfigureAwait(true);
+        await InitializeViewAsync(calendar, account, WorkspaceKind.Calendar, attachExtensions: false).ConfigureAwait(true);
+        return views;
+    }
+
+    private WebView2 CreateHostedWebView()
+    {
         var webView = new WebView2
         {
             Visibility = Visibility.Collapsed
         };
         WebViewHost.Children.Add(webView);
-        _webViews[account.Id] = webView;
+        return webView;
+    }
 
+    private async Task InitializeViewAsync(
+        WebView2 webView,
+        Account account,
+        WorkspaceKind workspace,
+        bool attachExtensions)
+    {
         await ProfileHost.InitializeWebViewAsync(webView, account.Id).ConfigureAwait(true);
 
         if (webView.CoreWebView2 is null)
@@ -268,28 +626,30 @@ public partial class MainWindow : Window
 
         _navigationGuard.Attach(webView.CoreWebView2);
         _notificationBridge.Attach(webView.CoreWebView2, account);
-        await _extensionLoader.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
-        await _markdownComposer.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
-        ProfileHost.NavigateToGmail(webView);
 
-        return webView;
+        if (attachExtensions)
+        {
+            await _extensionLoader.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
+        }
+
+        if (workspace == WorkspaceKind.Mail)
+        {
+            await _markdownComposer.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
+        }
+
+        ProfileHost.NavigateToWorkspace(webView, workspace);
     }
 
     private async Task DisposeAccountViewAsync(Guid accountId)
     {
-        if (!_webViews.Remove(accountId, out var webView))
+        if (!_views.Remove(accountId, out var views))
         {
             return;
         }
 
-        if (webView.CoreWebView2 is not null)
-        {
-            _navigationGuard.Detach(webView.CoreWebView2);
-            _notificationBridge.Detach(webView.CoreWebView2);
-        }
-
-        WebViewHost.Children.Remove(webView);
-        webView.Dispose();
+        DisposeView(views.Mail, detachMarkdown: true);
+        DisposeView(views.Calendar, detachMarkdown: false);
+        _extensionLoader.ForgetAccount(accountId);
 
         if (_visibleAccountId == accountId)
         {
@@ -301,32 +661,101 @@ public partial class MainWindow : Window
 
     private void DisposeWebViews()
     {
-        foreach (var pair in _webViews.ToArray())
+        foreach (var pair in _views.ToArray())
         {
-            if (pair.Value.CoreWebView2 is not null)
-            {
-                _navigationGuard.Detach(pair.Value.CoreWebView2);
-                _notificationBridge.Detach(pair.Value.CoreWebView2);
-            }
-
-            WebViewHost.Children.Remove(pair.Value);
-            pair.Value.Dispose();
+            DisposeView(pair.Value.Mail, detachMarkdown: true);
+            DisposeView(pair.Value.Calendar, detachMarkdown: false);
+            _extensionLoader.ForgetAccount(pair.Key);
         }
 
-        _webViews.Clear();
+        _views.Clear();
         _visibleAccountId = null;
+    }
+
+    private void DisposeView(WebView2 webView, bool detachMarkdown)
+    {
+        if (webView.CoreWebView2 is not null)
+        {
+            _navigationGuard.Detach(webView.CoreWebView2);
+            _notificationBridge.Detach(webView.CoreWebView2);
+            if (detachMarkdown)
+            {
+                _markdownComposer.Detach(webView.CoreWebView2);
+            }
+        }
+
+        WebViewHost.Children.Remove(webView);
+        webView.Dispose();
+    }
+
+    private WebView2? GetView(Guid accountId, WorkspaceKind workspace)
+    {
+        if (!_views.TryGetValue(accountId, out var views))
+        {
+            return null;
+        }
+
+        return workspace == WorkspaceKind.Calendar ? views.Calendar : views.Mail;
+    }
+
+    private Guid? FindAccountId(CoreWebView2 core)
+    {
+        foreach (var pair in _views)
+        {
+            if (pair.Value.Mail.CoreWebView2 == core || pair.Value.Calendar.CoreWebView2 == core)
+            {
+                return pair.Key;
+            }
+        }
+
+        return AccountStore.SelectedAccountId;
+    }
+
+    private void UpdateWorkspaceButtons()
+    {
+        var selected = (Brush)FindResource("SelectedBrush");
+        var panel = (Brush)FindResource("PanelBrush");
+        MailButton.Background = _visibleWorkspace == WorkspaceKind.Mail ? selected : panel;
+        CalendarButton.Background = _visibleWorkspace == WorkspaceKind.Calendar ? selected : panel;
+        MarkdownButton.IsEnabled = _visibleWorkspace == WorkspaceKind.Mail;
+    }
+
+    private static System.Drawing.Icon LoadAppIcon()
+    {
+        try
+        {
+            var processPath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(processPath) && File.Exists(processPath))
+            {
+                var extracted = System.Drawing.Icon.ExtractAssociatedIcon(processPath);
+                if (extracted is not null)
+                {
+                    return extracted;
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        return DrawingIcon.Application;
     }
 
     private WinForms.NotifyIcon CreateTrayIcon()
     {
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Open", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
+        menu.Items.Add("Check for updates", null, (_, _) => Dispatcher.Invoke(async () =>
+        {
+            RestoreFromTray();
+            await CheckForUpdatesAsync(manual: true).ConfigureAwait(true);
+        }));
         menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(RequestExit));
 
         var icon = new WinForms.NotifyIcon
         {
             Text = "Kea",
-            Icon = DrawingIcon.Application,
+            Icon = LoadAppIcon(),
             Visible = true,
             ContextMenuStrip = menu
         };
@@ -343,5 +772,12 @@ public partial class MainWindow : Window
     private void HideStatus()
     {
         StatusOverlay.Visibility = Visibility.Collapsed;
+    }
+
+    private sealed class AccountViews(WebView2 mail, WebView2 calendar)
+    {
+        public WebView2 Mail { get; } = mail;
+
+        public WebView2 Calendar { get; } = calendar;
     }
 }

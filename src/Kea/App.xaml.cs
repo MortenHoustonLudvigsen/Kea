@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Threading;
+using Kea.Services;
 
 namespace Kea;
 
@@ -25,6 +26,7 @@ public partial class App : Application
         }
 
         StartActivationListener();
+        NotificationBridge.RegisterDesktopActivation(OnToastActivated);
         base.OnStartup(e);
 
         var window = new MainWindow();
@@ -59,6 +61,11 @@ public partial class App : Application
         {
             window.RestoreFromTray();
         }
+    }
+
+    private void OnToastActivated(Microsoft.Toolkit.Uwp.Notifications.ToastNotificationActivatedEventArgsCompat e)
+    {
+        Dispatcher.BeginInvoke(RestoreMainWindow, DispatcherPriority.Normal);
     }
 
     private bool TryAcquireSingleInstance()

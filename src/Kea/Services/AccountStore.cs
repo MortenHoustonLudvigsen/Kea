@@ -11,7 +11,8 @@ public sealed class AccountStore
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     private static readonly string[] Palette =
@@ -29,6 +30,7 @@ public sealed class AccountStore
     private readonly string _filePath;
     private readonly List<Account> _accounts = [];
     private Guid? _selectedAccountId;
+    private WorkspaceKind _selectedWorkspace = WorkspaceKind.Mail;
 
     public AccountStore(string? filePath = null)
     {
@@ -46,6 +48,8 @@ public sealed class AccountStore
 
     public Guid? SelectedAccountId => _selectedAccountId;
 
+    public WorkspaceKind SelectedWorkspace => _selectedWorkspace;
+
     public Account? SelectedAccount =>
         _selectedAccountId is Guid id
             ? _accounts.FirstOrDefault(account => account.Id == id)
@@ -55,6 +59,7 @@ public sealed class AccountStore
     {
         _accounts.Clear();
         _selectedAccountId = null;
+        _selectedWorkspace = WorkspaceKind.Mail;
 
         if (File.Exists(_filePath))
         {
@@ -85,12 +90,14 @@ public sealed class AccountStore
                     }
 
                     _selectedAccountId = document.SelectedAccountId;
+                    _selectedWorkspace = document.SelectedWorkspace;
                 }
             }
             catch (JsonException)
             {
                 _accounts.Clear();
                 _selectedAccountId = null;
+                _selectedWorkspace = WorkspaceKind.Mail;
             }
         }
 
@@ -172,6 +179,18 @@ public sealed class AccountStore
         RaiseChanged();
     }
 
+    public void SelectWorkspace(WorkspaceKind workspace)
+    {
+        if (_selectedWorkspace == workspace)
+        {
+            return;
+        }
+
+        _selectedWorkspace = workspace;
+        Save();
+        RaiseChanged();
+    }
+
     public void Save()
     {
         var directory = Path.GetDirectoryName(_filePath);
@@ -183,6 +202,7 @@ public sealed class AccountStore
         var document = new AccountStoreDocument
         {
             SelectedAccountId = _selectedAccountId,
+            SelectedWorkspace = _selectedWorkspace,
             Accounts = [.. _accounts]
         };
 
@@ -221,6 +241,8 @@ public sealed class AccountStore
     private sealed class AccountStoreDocument
     {
         public Guid? SelectedAccountId { get; set; }
+
+        public WorkspaceKind SelectedWorkspace { get; set; } = WorkspaceKind.Mail;
 
         public List<Account> Accounts { get; set; } = [];
     }

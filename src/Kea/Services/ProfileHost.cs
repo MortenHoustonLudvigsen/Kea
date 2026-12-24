@@ -1,4 +1,5 @@
 using System.IO;
+using Kea.Models;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -6,10 +7,12 @@ namespace Kea.Services;
 
 /// <summary>
 /// Creates isolated WebView2 environments, one user-data folder per account.
+/// Mail and Calendar for the same account share that profile.
 /// </summary>
 public sealed class ProfileHost : IDisposable
 {
     public const string GmailUrl = "https://mail.google.com/";
+    public const string CalendarUrl = "https://calendar.google.com/";
 
     private readonly Dictionary<Guid, CoreWebView2Environment> _environments = [];
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -21,11 +24,12 @@ public sealed class ProfileHost : IDisposable
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Kea",
             "Profiles");
+        AreBrowserExtensionsEnabled = true;
     }
 
     /// <summary>
-    /// Later phases can set this to true before the first environment is created
-    /// so unpacked Chromium extensions can load. Phase 1 leaves it false.
+    /// Must be true before the first environment is created so unpacked
+    /// Chromium extensions can load into each account profile.
     /// </summary>
     public bool AreBrowserExtensionsEnabled { get; set; }
 
@@ -76,7 +80,7 @@ public sealed class ProfileHost : IDisposable
 
     /// <summary>
     /// Ensures the WPF WebView2 control is initialized against the account profile.
-    /// Does not override the default Edge user agent. Call <see cref="NavigateToGmail"/> after guards are attached.
+    /// Does not override the default Edge user agent.
     /// </summary>
     public async Task InitializeWebViewAsync(
         WebView2 webView,
@@ -96,9 +100,10 @@ public sealed class ProfileHost : IDisposable
         webView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
         webView.CoreWebView2.Settings.AreDevToolsEnabled = true;
         webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+        webView.CoreWebView2.Settings.IsWebMessageEnabled = true;
     }
 
-    public static void NavigateToGmail(WebView2 webView)
+    public static void NavigateToWorkspace(WebView2 webView, WorkspaceKind workspace)
     {
         ArgumentNullException.ThrowIfNull(webView);
         if (webView.CoreWebView2 is null)
@@ -106,8 +111,14 @@ public sealed class ProfileHost : IDisposable
             throw new InvalidOperationException("WebView2 is not initialized.");
         }
 
-        webView.CoreWebView2.Navigate(GmailUrl);
+        webView.CoreWebView2.Navigate(workspace == WorkspaceKind.Calendar ? CalendarUrl : GmailUrl);
     }
+
+    public static void NavigateToGmail(WebView2 webView) =>
+        NavigateToWorkspace(webView, WorkspaceKind.Mail);
+
+    public static void NavigateToCalendar(WebView2 webView) =>
+        NavigateToWorkspace(webView, WorkspaceKind.Calendar);
 
     public CoreWebView2EnvironmentOptions CreateEnvironmentOptions()
     {

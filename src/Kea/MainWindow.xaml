@@ -9,7 +9,9 @@
         MinHeight="640"
         Background="{StaticResource WindowBackgroundBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        Icon="Assets/Kea.ico"
+        PreviewKeyDown="OnPreviewKeyDown">
     <Window.Resources>
         <local:HexColorConverter x:Key="HexColorConverter" xmlns:local="clr-namespace:Kea" />
     </Window.Resources>
@@ -28,9 +30,21 @@
                     <TextBlock Text="Kea"
                                FontSize="22"
                                FontWeight="SemiBold" />
-                    <TextBlock Text="Gmail accounts"
+                    <TextBlock Text="Gmail and Calendar"
                                Foreground="{StaticResource TextMutedBrush}"
-                               Margin="0,2,0,0" />
+                               Margin="0,2,0,10" />
+                    <UniformGrid Columns="2">
+                        <Button x:Name="MailButton"
+                                Content="Mail"
+                                Style="{StaticResource RailButtonStyle}"
+                                Margin="0,0,6,0"
+                                Click="OnMailClick" />
+                        <Button x:Name="CalendarButton"
+                                Content="Calendar"
+                                Style="{StaticResource RailButtonStyle}"
+                                Margin="0"
+                                Click="OnCalendarClick" />
+                    </UniformGrid>
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Bottom">
@@ -43,13 +57,20 @@
                     <Button x:Name="MarkdownButton"
                             Content="Markdown"
                             Style="{StaticResource RailButtonStyle}"
-                            IsEnabled="False"
-                            ToolTip="Markdown compose arrives in a later phase."
+                            ToolTip="Toggle Markdown in Gmail compose. Alt+Shift+M."
                             Click="OnMarkdownClick" />
                     <Button Content="Extensions"
                             Style="{StaticResource RailButtonStyle}"
-                            Margin="0"
                             Click="OnExtensionsClick" />
+                    <Button Content="Check for updates"
+                            Style="{StaticResource RailButtonStyle}"
+                            Margin="0"
+                            Click="OnCheckForUpdatesClick" />
+                    <TextBlock x:Name="HintText"
+                               Margin="0,10,0,0"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextMutedBrush}"
+                               FontSize="11" />
                 </StackPanel>
 
                 <ListBox x:Name="AccountList"

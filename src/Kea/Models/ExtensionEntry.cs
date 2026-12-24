@@ -9,4 +9,6 @@ public sealed class ExtensionEntry
     public string FolderPath { get; set; } = string.Empty;
 
     public bool Enabled { get; set; } = true;
+
+    public string? BrowserExtensionId { get; set; }
 }

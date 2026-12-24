@@ -1,0 +1,14 @@
+<Window x:Class="Kea.AuthPopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+        Title="Kea"
+        Width="520"
+        Height="720"
+        MinWidth="420"
+        MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        ShowInTaskbar="True"
+        Icon="Assets/Kea.ico">
+    <wv2:WebView2 x:Name="Browser" />
+</Window>
