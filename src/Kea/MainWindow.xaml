@@ -109,6 +109,15 @@
                 Background="#4C8BF5"
                 Padding="8,0,0,0">
             <DockPanel LastChildFill="False">
+                <Image Source="Assets/Kea.png"
+                       Width="36"
+                       Height="36"
+                       Margin="0,0,10,0"
+                       VerticalAlignment="Center"
+                       DockPanel.Dock="Left"
+                       IsHitTestVisible="False"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       SnapsToDevicePixels="True" />
                 <StackPanel DockPanel.Dock="Right"
                             Orientation="Horizontal"
                             VerticalAlignment="Center">
