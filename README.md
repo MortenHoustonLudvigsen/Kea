@@ -19,6 +19,8 @@ To build from source you need the .NET 10 SDK (`net10.0-windows`). This repo pin
 dotnet run --project src/Kea
 ```
 
+A debug build can run beside the installed Kea. It uses its own instance lock and stores its data in `%LOCALAPPDATA%\Kea-Debug`.
+
 Or build the solution:
 
 ```powershell

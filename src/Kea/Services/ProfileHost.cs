@@ -22,7 +22,7 @@ public sealed class ProfileHost : IDisposable
     {
         ProfilesRoot = profilesRoot ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Kea",
+            AppIdentity.DataFolderName,
             "Profiles");
         AreBrowserExtensionsEnabled = true;
     }

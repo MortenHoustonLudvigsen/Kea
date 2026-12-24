@@ -6,8 +6,8 @@ namespace Kea;
 
 public partial class App : Application
 {
-    public const string MutexName = @"Local\Kea.SingleInstance";
-    public const string ActivateEventName = @"Local\Kea.Activate";
+    public const string MutexName = AppIdentity.MutexName;
+    public const string ActivateEventName = AppIdentity.ActivateEventName;
 
     private Mutex? _mutex;
     private EventWaitHandle? _activateEvent;

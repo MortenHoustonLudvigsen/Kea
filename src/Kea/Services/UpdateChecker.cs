@@ -149,7 +149,7 @@ public sealed class UpdateChecker
     }
 
     private static string GetUpdateFolder() =>
-        Path.Combine(Path.GetTempPath(), "Kea", "updates");
+        Path.Combine(Path.GetTempPath(), AppIdentity.DataFolderName, "updates");
 
     private static string GetDownloadPath(UpdateInfo update) =>
         Path.Combine(GetUpdateFolder(), $"Kea-{update.Version}.exe");
@@ -169,7 +169,7 @@ public sealed class UpdateChecker
             throw new InvalidOperationException("The downloaded update is already the running Kea.exe.");
         }
 
-        var helperFolder = Path.Combine(Path.GetTempPath(), "Kea", "updates");
+        var helperFolder = Path.Combine(Path.GetTempPath(), AppIdentity.DataFolderName, "updates");
         Directory.CreateDirectory(helperFolder);
         var helperPath = Path.Combine(helperFolder, $"apply-update-{Environment.ProcessId}.cmd");
         File.WriteAllText(helperPath, ReplaceHelperScript, Encoding.ASCII);

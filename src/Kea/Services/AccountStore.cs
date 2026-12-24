@@ -36,7 +36,7 @@ public sealed class AccountStore
     {
         _filePath = filePath ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Kea",
+            AppIdentity.DataFolderName,
             "accounts.json");
     }
 
