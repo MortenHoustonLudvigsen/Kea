@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 
@@ -8,7 +9,8 @@ namespace Kea.Services;
 /// <summary>
 /// WebView2 covers the window with child HWNDs, including ones owned by the
 /// browser process, so WindowChrome never sees edge hits below the header.
-/// These child grips sit on the resize border and start the parent size loop.
+/// These owned popup grips sit on the resize border and start the parent size
+/// loop. They use per-pixel opacity so they do not paint over the header or footer.
 /// </summary>
 internal sealed class WindowResizeGrips : IDisposable
 {
@@ -26,14 +28,14 @@ internal sealed class WindowResizeGrips : IDisposable
     private const int HtBottom = 15;
     private const int HtBottomLeft = 16;
     private const int HtBottomRight = 17;
-    private const int WsChild = 0x40000000;
-    private const int WsVisible = 0x10000000;
+    private const int WsPopup = unchecked((int)0x80000000);
     private const int WsExLayered = 0x00080000;
     private const int WsExNoActivate = 0x08000000;
-    private const int LwaAlpha = 0x2;
+    private const int WsExToolWindow = 0x00000080;
     private const uint SwpNoActivate = 0x0010;
     private const uint SwpShowWindow = 0x0040;
     private const uint SwpHideWindow = 0x0080;
+    private const uint SwpNoOwnerZOrder = 0x0200;
     private static readonly IntPtr HwndTop = IntPtr.Zero;
 
     private readonly Window _window;
@@ -67,14 +69,18 @@ internal sealed class WindowResizeGrips : IDisposable
                 var parameters = new HwndSourceParameters("KeaResizeGrip", 1, 1)
                 {
                     ParentWindow = _parent,
-                    WindowStyle = WsChild | WsVisible,
-                    ExtendedWindowStyle = WsExLayered | WsExNoActivate,
+                    WindowStyle = WsPopup,
+                    ExtendedWindowStyle = WsExLayered | WsExNoActivate | WsExToolWindow,
+                    UsesPerPixelOpacity = true,
                     PositionX = 0,
                     PositionY = 0
                 };
                 var source = new HwndSource(parameters);
+                source.RootVisual = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+                };
                 source.AddHook(GripHook);
-                _ = SetLayeredWindowAttributes(source.Handle, 0, 1, LwaAlpha);
                 _grips.Add(source);
             }
         }
@@ -100,18 +106,20 @@ internal sealed class WindowResizeGrips : IDisposable
             return;
         }
 
-        if (_window.WindowState == WindowState.Maximized ||
+        if (_window.WindowState == WindowState.Minimized ||
+            _window.WindowState == WindowState.Maximized ||
+            !_window.IsVisible ||
             _window.ResizeMode is ResizeMode.NoResize or ResizeMode.CanMinimize)
         {
             foreach (var grip in _grips)
             {
-                _ = SetWindowPos(grip.Handle, HwndTop, 0, 0, 0, 0, SwpNoActivate | SwpHideWindow);
+                _ = SetWindowPos(grip.Handle, HwndTop, 0, 0, 0, 0, SwpNoActivate | SwpHideWindow | SwpNoOwnerZOrder);
             }
 
             return;
         }
 
-        if (!GetClientRect(_parent, out var client))
+        if (!GetWindowRect(_parent, out var rect))
         {
             return;
         }
@@ -119,19 +127,21 @@ internal sealed class WindowResizeGrips : IDisposable
         var dpi = VisualTreeHelper.GetDpi(_window);
         var borderX = Math.Max(1, (int)Math.Round(GripThicknessDips * dpi.DpiScaleX));
         var borderY = Math.Max(1, (int)Math.Round(GripThicknessDips * dpi.DpiScaleY));
-        var width = Math.Max(0, client.Right - client.Left);
-        var height = Math.Max(0, client.Bottom - client.Top);
+        var width = Math.Max(0, rect.Right - rect.Left);
+        var height = Math.Max(0, rect.Bottom - rect.Top);
         var cornerX = Math.Min(borderX * 2, width);
         var cornerY = Math.Min(borderY * 2, height);
+        var left = rect.Left;
+        var top = rect.Top;
 
-        Place(0, 0, 0, cornerX, cornerY);
-        Place(1, width - cornerX, 0, cornerX, cornerY);
-        Place(2, 0, height - cornerY, cornerX, cornerY);
-        Place(3, width - cornerX, height - cornerY, cornerX, cornerY);
-        Place(4, cornerX, 0, Math.Max(0, width - (cornerX * 2)), borderY);
-        Place(5, cornerX, height - borderY, Math.Max(0, width - (cornerX * 2)), borderY);
-        Place(6, 0, cornerY, borderX, Math.Max(0, height - (cornerY * 2)));
-        Place(7, width - borderX, cornerY, borderX, Math.Max(0, height - (cornerY * 2)));
+        Place(0, left, top, cornerX, cornerY);
+        Place(1, left + width - cornerX, top, cornerX, cornerY);
+        Place(2, left, top + height - cornerY, cornerX, cornerY);
+        Place(3, left + width - cornerX, top + height - cornerY, cornerX, cornerY);
+        Place(4, left + cornerX, top, Math.Max(0, width - (cornerX * 2)), borderY);
+        Place(5, left + cornerX, top + height - borderY, Math.Max(0, width - (cornerX * 2)), borderY);
+        Place(6, left, top + cornerY, borderX, Math.Max(0, height - (cornerY * 2)));
+        Place(7, left + width - borderX, top + cornerY, borderX, Math.Max(0, height - (cornerY * 2)));
     }
 
     public void Dispose()
@@ -290,9 +300,6 @@ internal sealed class WindowResizeGrips : IDisposable
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll")]
-    private static extern bool GetClientRect(IntPtr hWnd, out Rect lpRect);
-
-    [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hWnd, out Rect lpRect);
 
     [DllImport("user32.dll")]
@@ -309,9 +316,6 @@ internal sealed class WindowResizeGrips : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr LoadCursor(IntPtr hInstance, IntPtr lpCursorName);
-
-    [DllImport("user32.dll")]
-    private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(IntPtr hWnd);

@@ -1074,7 +1074,6 @@ public partial class MainWindow : Window
         MaximizeButton.Foreground = foreground;
         CloseButton.Foreground = foreground;
         UpdateFooter.Background = new SolidColorBrush(color);
-        FooterBrand.Foreground = foreground;
         UpdateFooterText.Foreground = foreground;
     }
 

@@ -249,22 +249,13 @@
                 Padding="12,8"
                 MouseLeftButtonUp="OnUpdateFooterClick"
                 AutomationProperties.Name="Kea status">
-            <Grid>
-                <TextBlock x:Name="FooterBrand"
-                           Text="Kea"
-                           FontWeight="SemiBold"
-                           HorizontalAlignment="Left"
-                           VerticalAlignment="Center"
-                           Foreground="White" />
-                <TextBlock x:Name="UpdateFooterText"
-                           HorizontalAlignment="Center"
-                           VerticalAlignment="Center"
-                           TextAlignment="Center"
-                           TextWrapping="Wrap"
-                           Margin="48,0"
-                           Foreground="White"
-                           Text="" />
-            </Grid>
+            <TextBlock x:Name="UpdateFooterText"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap"
+                       Foreground="White"
+                       Text="" />
         </Border>
     </Grid>
     </Border>
