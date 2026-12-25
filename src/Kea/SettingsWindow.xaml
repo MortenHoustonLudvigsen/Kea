@@ -371,15 +371,16 @@
                                           Style="{StaticResource SwitchStyle}"
                                           VerticalAlignment="Center"
                                           Click="OnReverseConversationsClick"
-                                          AutomationProperties.Name="Gmail reverse conversation" />
+                                          AutomationProperties.Name="Reverse conversation" />
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Gmail reverse conversation"
+                                <TextBlock Text="Reverse conversation"
                                            VerticalAlignment="Center"
                                            FontSize="13" />
                                 <Button Content="i"
                                         Style="{StaticResource InfoButtonStyle}"
-                                        ToolTip="Shows the newest message first in an open Gmail conversation. Inbox order stays the same. Print stays in Gmail’s normal order."
-                                        AutomationProperties.Name="About Gmail reverse conversation" />
+                                        Click="OnReverseConversationInfoClick"
+                                        ToolTip="Shows the newest message at the top of a Gmail conversation."
+                                        AutomationProperties.Name="About Reverse conversation" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
