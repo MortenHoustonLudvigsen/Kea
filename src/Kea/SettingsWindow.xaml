@@ -47,37 +47,20 @@
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
-        <Style x:Key="InfoButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="20" />
-            <Setter Property="Height" Value="20" />
-            <Setter Property="Padding" Value="0" />
+        <Style x:Key="InfoIconStyle" TargetType="Border">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
             <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushMuted}" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Help" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Root"
-                                Width="18"
-                                Height="18"
-                                CornerRadius="9"
-                                BorderBrush="{DynamicResource BorderBrushMuted}"
-                                BorderThickness="1"
-                                Background="{TemplateBinding Background}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="SwitchStyle" TargetType="ToggleButton">
             <Setter Property="Width" Value="40" />
@@ -376,11 +359,17 @@
                                 <TextBlock Text="Reverse conversation"
                                            VerticalAlignment="Center"
                                            FontSize="13" />
-                                <Button Content="i"
-                                        Style="{StaticResource InfoButtonStyle}"
-                                        Click="OnReverseConversationInfoClick"
+                                <Border Style="{StaticResource InfoIconStyle}"
                                         ToolTip="Shows the newest message at the top of a Gmail conversation."
-                                        AutomationProperties.Name="About Reverse conversation" />
+                                        AutomationProperties.Name="About Reverse conversation"
+                                        AutomationProperties.HelpText="Shows the newest message at the top of a Gmail conversation.">
+                                    <TextBlock Text="i"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
+                                </Border>
                             </StackPanel>
                         </DockPanel>
                     </Border>

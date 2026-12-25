@@ -91,7 +91,7 @@ Write Markdown in the Gmail compose body, then toggle. Kea converts it with Mark
 
 ## Reverse conversation
 
-**Settings**, then **Plugins & Extensions**, has **Reverse conversation**. The switch is off by default. The **i** button opens a dialog that says the plugin shows the newest message at the top of a Gmail conversation. When the switch is on, an open Gmail conversation shows the newest message first. Kea does this with a stylesheet in each account’s Gmail view, including accounts loaded in the background. It does not move message nodes, and it does not change Calendar. Turning the switch updates already loaded mail views without a restart. Inbox order stays as Gmail draws it. Print stays in Gmail’s normal oldest-to-newest order.
+**Settings**, then **Plugins & Extensions**, has **Reverse conversation**. The switch is off by default. Hovering the **i** icon shows a tooltip: Shows the newest message at the top of a Gmail conversation. When the switch is on, an open Gmail conversation shows the newest message first. Kea does this with a stylesheet in each account’s Gmail view, including accounts loaded in the background. It does not move message nodes, and it does not change Calendar. Turning the switch updates already loaded mail views without a restart. Inbox order stays as Gmail draws it. Print stays in Gmail’s normal oldest-to-newest order.
 
 ## Extensions
 

@@ -343,15 +343,6 @@ public partial class SettingsWindow : Window
             : "Reverse conversation is off.";
     }
 
-    private void OnReverseConversationInfoClick(object sender, RoutedEventArgs e)
-    {
-        var dialog = new PluginInfoWindow
-        {
-            Owner = this
-        };
-        dialog.ShowDialog();
-    }
-
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 
     private static WriteableBitmap CreateSvBitmap(double hue)
