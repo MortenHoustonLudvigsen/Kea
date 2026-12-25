@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using ColorCode.Styling;
 using Kea.Models;
+using Markdown.ColorCode;
 using Markdig;
 using Microsoft.Web.WebView2.Core;
 
@@ -29,6 +31,7 @@ public sealed class MarkdownComposer
 
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseAdvancedExtensions()
+        .UseColorCode(HtmlFormatterType.Style, StyleDictionary.DefaultLight)
         .DisableHtml()
         .Build();
 
@@ -84,7 +87,7 @@ public sealed class MarkdownComposer
 
     public string ConvertToEmailHtml(string markdown)
     {
-        var body = Markdown.ToHtml(markdown ?? string.Empty, Pipeline);
+        var body = Markdig.Markdown.ToHtml(markdown ?? string.Empty, Pipeline);
         var document = $"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{EmailCss}</style></head><body>{body}</body></html>";
         var inlined = PreMailer.Net.PreMailer.MoveCssInline(document, removeStyleElements: true);
         return ExtractBody(inlined.Html);
