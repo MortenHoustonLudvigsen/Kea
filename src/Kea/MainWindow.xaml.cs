@@ -631,8 +631,9 @@ public partial class MainWindow : Window
                 popup.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             }
 
-            // A blank new window can still become a Teams meeting. Keep it
-            // hidden until the first real navigation is known not to be Teams.
+            // A blank new window can still become a Teams meeting or an
+            // external page. Keep it hidden until the first real navigation
+            // is known to stay in Kea.
             var deferReveal = IsBlankPopupUri(e.Request.Uri);
             if (deferReveal)
             {
@@ -1300,7 +1301,9 @@ public partial class MainWindow : Window
     {
         void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
         {
-            if (IsBlankPopupUri(args.Uri) || NavigationGuard.IsTeamsMeetingLink(args.Uri))
+            if (IsBlankPopupUri(args.Uri) ||
+                NavigationGuard.IsTeamsMeetingLink(args.Uri) ||
+                !NavigationGuard.ShouldOpenInKeaWindow(args.Uri))
             {
                 return;
             }

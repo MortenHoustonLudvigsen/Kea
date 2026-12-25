@@ -149,6 +149,22 @@ public sealed class NavigationGuard
         return IsAllowedInApp(uri);
     }
 
+    /// <summary>
+    /// New windows stay in Kea only for Gmail, Calendar, Google sign-in, and
+    /// blank hops that may still become one of those. A Google /url redirect
+    /// is judged by its destination, so a wrapped mail link does not open a
+    /// Kea window.
+    /// </summary>
+    public static bool ShouldOpenInKeaWindow(string? uriString)
+    {
+        if (IsBlankNavigationUri(uriString))
+        {
+            return true;
+        }
+
+        return IsAllowedInApp(ResolveNavigationUri(uriString));
+    }
+
     public static bool IsAllowedInApp(Uri uri)
     {
         if (uri.Scheme.Equals("about", StringComparison.OrdinalIgnoreCase) ||
@@ -480,8 +496,8 @@ public sealed class NavigationGuard
             // New-tab Gmail, Calendar, and Google sign-in links stay in a new
             // Kea window on the same account profile. A same-tab Calendar hop
             // from Gmail opens Calendar in that new Kea window. Other http(s)
-            // windows stay in Kea until WebView2 reports whether the response
-            // is a download.
+            // links, including Gmail message links, cancel the popup and open
+            // only in the default browser.
             if (IsTeamsMeetingLink(e.Uri))
             {
                 e.Handled = true;
@@ -495,7 +511,7 @@ public sealed class NavigationGuard
                 return;
             }
 
-            if (sender is CoreWebView2 opener && CanOpenInKeaWindow(e.Uri))
+            if (sender is CoreWebView2 opener && ShouldOpenInKeaWindow(e.Uri))
             {
                 var popup = await RequestPopupAsync(opener, e).ConfigureAwait(true);
                 if (popup is not null)
@@ -507,17 +523,12 @@ public sealed class NavigationGuard
 
                 if (!string.IsNullOrWhiteSpace(e.Uri) &&
                     !e.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase) &&
-                    IsAllowedInApp(e.Uri))
+                    IsAllowedInApp(ResolveNavigationUri(e.Uri)))
                 {
                     opener.Navigate(e.Uri);
                 }
 
                 e.Handled = true;
-                if (!IsAllowedInApp(e.Uri))
-                {
-                    OpenExternal(e.Uri);
-                }
-
                 return;
             }
 
@@ -625,16 +636,21 @@ public sealed class NavigationGuard
         }
     }
 
-    private static bool CanOpenInKeaWindow(string? uriString)
+    private static bool IsBlankNavigationUri(string? uriString) =>
+        string.IsNullOrWhiteSpace(uriString) ||
+        uriString.StartsWith("about:", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ResolveNavigationUri(string? uriString)
     {
-        if (string.IsNullOrWhiteSpace(uriString) || IsAllowedInApp(uriString))
+        if (string.IsNullOrWhiteSpace(uriString) ||
+            !Uri.TryCreate(uriString, UriKind.Absolute, out var uri))
         {
-            return true;
+            return uriString;
         }
 
-        return Uri.TryCreate(uriString, UriKind.Absolute, out var uri) &&
-               (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-                uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
+        return TryUnwrapGoogleRedirect(uri, out var redirected)
+            ? redirected.AbsoluteUri
+            : uriString;
     }
 
     private bool TryRequestLaunchLink(object? sender, string? uriString)
