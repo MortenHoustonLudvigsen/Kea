@@ -26,7 +26,7 @@
             <TextBlock TextWrapping="Wrap"
                        Foreground="{DynamicResource TextMutedBrush}"
                        Margin="0,0,0,12"
-                       Text="Pick a ZIP or CRX file you already have, or an unpacked Chromium extension folder that contains manifest.json. Kea unpacks ZIP and CRX files into its own data folder, then loads enabled extensions into every account profile for both Gmail and Calendar. WebView2 cannot install from the Chrome Web Store and has no extension toolbar or side panel. Content scripts and many context-menu extensions can still run. The built-in Markdown toggle remains the supported compose path. Gmail reverse conversation is a built-in option in Settings, under Plugins &amp; Extensions." />
+                       Text="Pick a ZIP or CRX file you already have, or an unpacked Chromium extension folder that contains manifest.json. Kea unpacks ZIP and CRX files into its own data folder, then loads enabled extensions into every account profile for both Gmail and Calendar. WebView2 cannot install from the Chrome Web Store and has no extension toolbar or side panel. Content scripts and many context-menu extensions can still run. The built-in Markdown toggle remains the supported compose path. Reverse conversation is a built-in option in Settings, under Plugins &amp; Extensions." />
         </StackPanel>
 
         <ListBox x:Name="ExtensionList"
