@@ -7,7 +7,8 @@ using Microsoft.Web.WebView2.Core;
 namespace Kea.Services;
 
 /// <summary>
-/// Loads unpacked Chromium extensions into every account profile.
+/// Loads Chromium extensions into every account profile from an unpacked folder
+/// or from a local ZIP or CRX the user already has.
 /// WebView2 cannot install from the Chrome Web Store and has no extension toolbar.
 /// </summary>
 public sealed class ExtensionLoader
@@ -100,7 +101,43 @@ public sealed class ExtensionLoader
         _profiles.Remove(accountId);
     }
 
-    public async Task<ExtensionEntry> AddFromFolderAsync(string folderPath)
+    public async Task<ExtensionEntry> AddFromPathAsync(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var fullPath = Path.GetFullPath(path);
+        if (Directory.Exists(fullPath))
+        {
+            return await AddFromFolderAsync(fullPath).ConfigureAwait(true);
+        }
+
+        if (File.Exists(fullPath))
+        {
+            return await AddFromPackageAsync(fullPath).ConfigureAwait(true);
+        }
+
+        throw new InvalidOperationException("Choose a ZIP or CRX file, or an unpacked folder.");
+    }
+
+    public async Task<ExtensionEntry> AddFromPackageAsync(string packagePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packagePath);
+        Directory.CreateDirectory(ExtensionsRoot);
+
+        var unpackDirectory = Path.Combine(ExtensionsRoot, Guid.NewGuid().ToString("N"));
+        try
+        {
+            var folderPath = ExtensionPackage.UnpackTo(packagePath, unpackDirectory);
+            var entry = await AddFromFolderAsync(folderPath, ownedByKea: true).ConfigureAwait(true);
+            return entry;
+        }
+        catch
+        {
+            TryDeleteDirectory(unpackDirectory);
+            throw;
+        }
+    }
+
+    public async Task<ExtensionEntry> AddFromFolderAsync(string folderPath, bool ownedByKea = false)
     {
         var fullPath = Path.GetFullPath(folderPath);
         var manifestPath = Path.Combine(fullPath, "manifest.json");
@@ -125,7 +162,8 @@ public sealed class ExtensionLoader
             Id = Guid.NewGuid(),
             Name = ReadManifestName(manifestPath) ?? Path.GetFileName(fullPath),
             FolderPath = fullPath,
-            Enabled = true
+            Enabled = true,
+            OwnedByKea = ownedByKea
         };
         _extensions.Add(entry);
         Save();
@@ -162,6 +200,11 @@ public sealed class ExtensionLoader
         foreach (var core in _profiles.Values.ToArray())
         {
             await RemoveFromProfileAsync(core, entry).ConfigureAwait(true);
+        }
+
+        if (entry.OwnedByKea)
+        {
+            DeleteOwnedUnpackDirectory(entry.FolderPath);
         }
 
         RaiseChanged();
@@ -303,6 +346,48 @@ public sealed class ExtensionLoader
 
         return installed.FirstOrDefault(extension =>
             string.Equals(extension.Name, entry.Name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void DeleteOwnedUnpackDirectory(string folderPath)
+    {
+        try
+        {
+            var root = Path.GetFullPath(ExtensionsRoot)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fullPath = Path.GetFullPath(folderPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var prefix = root + Path.DirectorySeparatorChar;
+            if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            var relative = Path.GetRelativePath(root, fullPath);
+            var firstSegment = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+            if (string.IsNullOrWhiteSpace(firstSegment) || firstSegment is "." or "..")
+            {
+                return;
+            }
+
+            TryDeleteDirectory(Path.Combine(root, firstSegment));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private static string? ReadManifestName(string manifestPath)

@@ -1,6 +1,6 @@
 # Kea
 
-Kea is a native Windows wrapper for Gmail and Google Calendar. It hosts the real Gmail and Google Calendar websites in WebView2. Google owns mail, calendars, and sign-in. Kea owns the desktop chrome: isolated multi-account profiles, tray behavior, notifications, Markdown compose, and unpacked Chromium extensions.
+Kea is a native Windows wrapper for Gmail and Google Calendar. It hosts the real Gmail and Google Calendar websites in WebView2. Google owns mail, calendars, and sign-in. Kea owns the desktop chrome: isolated multi-account profiles, tray behavior, notifications, Markdown compose, and Chromium extensions.
 
 v1 covers email and calendar only. It does not include Docs, Sheets, Drive, Chat, Meet, or any other Kiwi or Google apps.
 
@@ -93,9 +93,9 @@ Write Markdown in the Gmail compose body, then toggle. Kea converts it with Mark
 
 **Settings**, then **Plugins & Extensions**, has **Gmail reverse conversation**. The switch is off by default. When it is on, an open Gmail conversation shows the newest message first. Kea does this with a stylesheet in each account’s Gmail view, including accounts loaded in the background. It does not move message nodes, and it does not change Calendar. Turning the switch updates already loaded mail views without a restart. Inbox order stays as Gmail draws it. Print stays in Gmail’s normal oldest-to-newest order.
 
-## Unpacked extensions
+## Extensions
 
-**Settings**, then **Plugins & Extensions**, then **Manage extensions**, opens the unpacked-extension list. Add a folder that contains `manifest.json`, then enable, disable, or remove it. The folder list is stored in `%LOCALAPPDATA%\Kea\extensions.json`. Enabled extensions load into every account profile.
+**Settings**, then **Plugins & Extensions**, then **Manage extensions**, opens the extension list. Add a ZIP or CRX file you already have, or an unpacked folder that contains `manifest.json`, then enable, disable, or remove it. Kea unpacks ZIP and CRX files into `%LOCALAPPDATA%\Kea\Extensions`. The list is stored in `%LOCALAPPDATA%\Kea\extensions.json`. Enabled extensions load into every account profile.
 
 WebView2 limits:
 
@@ -103,4 +103,4 @@ WebView2 limits:
 - No extension toolbar or side panel
 - Content scripts and many context-menu extensions can still run
 
-Markdown Here can be loaded this way, but the built-in toggle remains the supported compose path. Keep each unpacked folder in place after you add it.
+Markdown Here can be loaded this way, but the built-in toggle remains the supported compose path. Keep an unpacked folder in place after you add it. ZIP and CRX installs keep their own copy in Kea's data folder.

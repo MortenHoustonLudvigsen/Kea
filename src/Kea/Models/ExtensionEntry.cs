@@ -11,4 +11,6 @@ public sealed class ExtensionEntry
     public bool Enabled { get; set; } = true;
 
     public string? BrowserExtensionId { get; set; }
+
+    public bool OwnedByKea { get; set; }
 }

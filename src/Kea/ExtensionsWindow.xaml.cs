@@ -85,7 +85,25 @@ public partial class ExtensionsWindow : Window
         RemoveButton.IsEnabled = selected is not null;
     }
 
-    private async void OnAddClick(object sender, RoutedEventArgs e)
+    private async void OnAddPackageClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Choose a ZIP or CRX extension",
+            Filter = "Extension packages (*.zip;*.crx)|*.zip;*.crx|ZIP files (*.zip)|*.zip|CRX files (*.crx)|*.crx",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        await AddFromPathAsync(dialog.FileName).ConfigureAwait(true);
+    }
+
+    private async void OnAddFolderClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog
         {
@@ -97,9 +115,14 @@ public partial class ExtensionsWindow : Window
             return;
         }
 
+        await AddFromPathAsync(dialog.FolderName).ConfigureAwait(true);
+    }
+
+    private async Task AddFromPathAsync(string path)
+    {
         try
         {
-            var entry = await _loader.AddFromFolderAsync(dialog.FolderName).ConfigureAwait(true);
+            var entry = await _loader.AddFromPathAsync(path).ConfigureAwait(true);
             StatusText.Text = $"Added {entry.Name}.";
             RefreshList();
             await RefreshInstalledAsync().ConfigureAwait(true);
@@ -141,9 +164,12 @@ public partial class ExtensionsWindow : Window
             return;
         }
 
+        var removePrompt = entry.OwnedByKea
+            ? $"Remove {entry.Name} from Kea? Kea will delete the copy it unpacked into its data folder."
+            : $"Remove {entry.Name} from Kea? The unpacked folder on disk is left in place.";
         var result = MessageBox.Show(
             this,
-            $"Remove {entry.Name} from Kea? The unpacked folder on disk is left in place.",
+            removePrompt,
             "Remove extension",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
