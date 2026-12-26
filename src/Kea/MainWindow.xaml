@@ -145,7 +145,7 @@
                                         Padding="0"
                                         Cursor="Hand"
                                         Tag="{Binding Id}"
-                                        ToolTip="{Binding DisplayName}"
+                                        ToolTip="{Binding ToolTip}"
                                         AutomationProperties.Name="{Binding DisplayName}"
                                         WindowChrome.IsHitTestVisibleInChrome="True"
                                         Click="OnAccountAvatarClick">
@@ -258,8 +258,62 @@
         </Border>
 
         <Grid Grid.Row="1">
-            <Grid x:Name="WebViewHost" />
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Border x:Name="WebsiteNavigationBar"
+                    Grid.Row="0"
+                    Visibility="Collapsed"
+                    Background="{DynamicResource RailBackgroundBrush}"
+                    BorderBrush="{DynamicResource BorderBrushMuted}"
+                    BorderThickness="0,0,0,1"
+                    Padding="8,3">
+                <Border.Resources>
+                    <Style TargetType="Button">
+                        <Setter Property="Background" Value="Transparent" />
+                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Padding" Value="8,3" />
+                        <Setter Property="Margin" Value="0,0,4,0" />
+                        <Setter Property="Cursor" Value="Hand" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Root"
+                                            Background="{TemplateBinding Background}"
+                                            CornerRadius="4"
+                                            Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Opacity" Value="0.4" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </Border.Resources>
+                <DockPanel>
+                    <Button x:Name="WebsiteBackButton" Content="Back" Click="OnWebsiteBackClick" />
+                    <Button x:Name="WebsiteForwardButton" Content="Forward" Click="OnWebsiteForwardClick" />
+                    <Button Content="Reload" Click="OnWebsiteReloadClick" />
+                    <Button Content="Home" Click="OnWebsiteHomeClick" />
+                    <TextBlock x:Name="WebsiteAddressText"
+                               VerticalAlignment="Center"
+                               Margin="8,0,0,0"
+                               TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource TextMutedBrush}" />
+                </DockPanel>
+            </Border>
+            <Grid x:Name="WebViewHost" Grid.Row="1" />
             <Border x:Name="StatusOverlay"
+                    Grid.Row="1"
                     Background="{DynamicResource OverlayBrush}"
                     Visibility="Collapsed">
                 <TextBlock x:Name="StatusText"

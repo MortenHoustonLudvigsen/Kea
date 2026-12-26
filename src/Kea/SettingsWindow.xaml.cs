@@ -86,14 +86,82 @@ public partial class SettingsWindow : Window
     private void RefreshAccounts()
     {
         var selectedNav = TryFindResource("SelectedBrush") as Brush ?? Brushes.Transparent;
-        AccountNavList.ItemsSource = _owner.AccountStore.Accounts
-            .Select(account => new AccountNavItem(
+        var accounts = _owner.AccountStore.Accounts;
+        AccountNavList.ItemsSource = accounts
+            .Select((account, index) => new AccountNavItem(
                 account.Id,
                 account.AccountName,
                 account.Color,
-                account.Id == _selectedAccountId ? selectedNav : Brushes.Transparent))
+                account.Id == _selectedAccountId ? selectedNav : Brushes.Transparent,
+                account.IsWebsite ? WebsiteAvatar.Get(account.Url) : null,
+                account.IsWebsite ? account.Url ?? account.AccountName : account.AccountName,
+                index > 0,
+                index < accounts.Count - 1))
             .ToList();
-        MarkdownButton.IsEnabled = _owner.IsMailWorkspace;
+        MarkdownButton.IsEnabled = _owner.IsMailWorkspace &&
+                                   _owner.AccountStore.SelectedAccount is not { IsWebsite: true };
+    }
+
+    private void OnMoveAccountUpClick(object sender, RoutedEventArgs e) => MoveAccount(sender, -1);
+
+    private void OnMoveAccountDownClick(object sender, RoutedEventArgs e) => MoveAccount(sender, 1);
+
+    private void MoveAccount(object sender, int offset)
+    {
+        if (sender is not Button { Tag: Guid id })
+        {
+            return;
+        }
+
+        var hadFocus = sender is Button { IsKeyboardFocusWithin: true };
+        try
+        {
+            if (!_owner.AccountStore.Move(id, offset))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            StatusText.Text = $"Could not save the account order. {ex.Message}";
+            return;
+        }
+
+        StatusText.Text = "Account order saved.";
+        if (hadFocus)
+        {
+            AccountNavList.UpdateLayout();
+            var index = _owner.AccountStore.Accounts.ToList().FindIndex(account => account.Id == id);
+            if (index >= 0 &&
+                AccountNavList.ItemContainerGenerator.ContainerFromIndex(index) is DependencyObject container)
+            {
+                var buttons = FindMoveButtons(container).ToList();
+                if (buttons.Count == 2)
+                {
+                    var preferred = buttons[offset < 0 ? 0 : 1];
+                    var alternate = buttons[offset < 0 ? 1 : 0];
+                    (preferred.IsEnabled ? preferred : alternate).Focus();
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<Button> FindMoveButtons(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is Button button &&
+                ReferenceEquals(button.Style, button.TryFindResource("AccountMoveButtonStyle")))
+            {
+                yield return button;
+            }
+
+            foreach (var nested in FindMoveButtons(child))
+            {
+                yield return nested;
+            }
+        }
     }
 
     private void OnGeneralNavClick(object sender, RoutedEventArgs e) => ShowGeneral();
@@ -118,10 +186,10 @@ public partial class SettingsWindow : Window
 
     private async void OnAddAccountClick(object sender, RoutedEventArgs e)
     {
-        await _owner.AddAccountFromUiAsync().ConfigureAwait(true);
-        if (_owner.AccountStore.SelectedAccountId is Guid id)
+        var added = await _owner.AddAccountFromUiAsync(this).ConfigureAwait(true);
+        if (added is not null)
         {
-            ShowAccount(id);
+            ShowAccount(added.Id);
         }
     }
 
@@ -149,6 +217,9 @@ public partial class SettingsWindow : Window
 
         _selectedAccountId = id;
         AccountEmailText.Text = account.AccountName;
+        AccountEmailText.ToolTip = account.AccountName;
+        AccountWebsiteText.Text = account.IsWebsite ? $"Website: {account.Url}" : "";
+        AccountWebsiteText.Visibility = account.IsWebsite ? Visibility.Visible : Visibility.Collapsed;
         ShowPane(AccountPane, null);
         LoadPicker(account.Color);
         RefreshAccounts();
@@ -383,5 +454,20 @@ public partial class SettingsWindow : Window
         return brush;
     }
 
-    private sealed record AccountNavItem(Guid Id, string DisplayName, string Color, Brush NavBrush);
+    private sealed record AccountNavItem(
+        Guid Id,
+        string DisplayName,
+        string Color,
+        Brush NavBrush,
+        ImageSource? Avatar,
+        string ToolTip,
+        bool CanMoveUp,
+        bool CanMoveDown)
+    {
+        public Visibility AvatarVisibility => Avatar is null ? Visibility.Collapsed : Visibility.Visible;
+
+        public string MoveUpName => $"Move {DisplayName} up";
+
+        public string MoveDownName => $"Move {DisplayName} down";
+    }
 }

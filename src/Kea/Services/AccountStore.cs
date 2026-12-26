@@ -81,7 +81,15 @@ public sealed class AccountStore
                             account.DisplayName = "Account";
                         }
 
-                        if (!string.IsNullOrWhiteSpace(account.Email))
+                        if (account.IsWebsite)
+                        {
+                            if (WebsiteUrl.TryNormalize(account.Url, out var url))
+                            {
+                                account.Url = url;
+                                account.DisplayName = WebsiteUrl.NameFor(url);
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(account.Email))
                         {
                             account.Email = account.Email.Trim();
                             account.DisplayName = account.Email;
@@ -141,6 +149,64 @@ public sealed class AccountStore
         return account;
     }
 
+    public Account? FindWebsite(string url) =>
+        _accounts.FirstOrDefault(account =>
+            account.IsWebsite && string.Equals(account.Url, url, StringComparison.Ordinal));
+
+    public Account AddWebsite(string url)
+    {
+        if (!WebsiteUrl.TryNormalize(url, out var normalized))
+        {
+            throw new ArgumentException("Enter a valid HTTP or HTTPS website address.", nameof(url));
+        }
+
+        if (FindWebsite(normalized) is not null)
+        {
+            throw new InvalidOperationException("This website has already been added.");
+        }
+
+        var account = CreateAccount(WebsiteUrl.NameFor(normalized), WebsiteAvatar.ColorFor(normalized));
+        account.Kind = AccountKind.Website;
+        account.Url = normalized;
+        _accounts.Add(account);
+        _selectedAccountId = account.Id;
+        Save();
+        RaiseChanged();
+        return account;
+    }
+
+    public bool Move(Guid id, int offset)
+    {
+        var index = _accounts.FindIndex(account => account.Id == id);
+        if (index < 0 || offset == 0)
+        {
+            return false;
+        }
+
+        var target = index + offset;
+        if (target < 0 || target >= _accounts.Count)
+        {
+            return false;
+        }
+
+        var account = _accounts[index];
+        _accounts.RemoveAt(index);
+        _accounts.Insert(target, account);
+        try
+        {
+            Save();
+        }
+        catch
+        {
+            _accounts.RemoveAt(target);
+            _accounts.Insert(index, account);
+            throw;
+        }
+
+        RaiseChanged();
+        return true;
+    }
+
     public bool Remove(Guid id)
     {
         var index = _accounts.FindIndex(account => account.Id == id);
@@ -193,7 +259,7 @@ public sealed class AccountStore
             throw new InvalidOperationException($"Account {id} was not found.");
         }
 
-        if (string.IsNullOrWhiteSpace(email))
+        if (account.IsWebsite || string.IsNullOrWhiteSpace(email))
         {
             return false;
         }

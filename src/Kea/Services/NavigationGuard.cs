@@ -79,6 +79,7 @@ public sealed class NavigationGuard
 
     private readonly ConcurrentDictionary<CoreWebView2, PendingExternalNavigation> _pendingExternal = new();
     private readonly ConcurrentDictionary<CoreWebView2, byte> _downloadCores = new();
+    private readonly ConcurrentDictionary<CoreWebView2, byte> _websiteCores = new();
 
     public event EventHandler<WorkspaceNavigationEventArgs>? WorkspaceSwitchRequested;
 
@@ -88,9 +89,18 @@ public sealed class NavigationGuard
 
     public event EventHandler<ExternalNavigationEventArgs>? LaunchLinkRequested;
 
-    public void Attach(CoreWebView2 core)
+    public void Attach(CoreWebView2 core, bool isWebsite = false)
     {
         ArgumentNullException.ThrowIfNull(core);
+
+        if (isWebsite)
+        {
+            _websiteCores[core] = 0;
+        }
+        else
+        {
+            _websiteCores.TryRemove(core, out _);
+        }
 
         core.NavigationStarting -= OnNavigationStarting;
         core.NewWindowRequested -= OnNewWindowRequested;
@@ -116,6 +126,23 @@ public sealed class NavigationGuard
 
         _pendingExternal.TryRemove(core, out _);
         _downloadCores.TryRemove(core, out _);
+        _websiteCores.TryRemove(core, out _);
+    }
+
+    public bool IsWebsite(CoreWebView2 core) => _websiteCores.ContainsKey(core);
+
+    public static bool IsAllowedInWebsite(string? uriString)
+    {
+        if (IsBlankNavigationUri(uriString))
+        {
+            return true;
+        }
+
+        return Uri.TryCreate(uriString, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp ||
+                uri.Scheme == Uri.UriSchemeHttps ||
+                uri.Scheme == "blob" ||
+                uri.Scheme == "data");
     }
 
     public void NoteDownloadStarting(CoreWebView2 core)
@@ -437,6 +464,28 @@ public sealed class NavigationGuard
 
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        if (sender is CoreWebView2 website && IsWebsite(website))
+        {
+            if (TryRequestLaunchLink(sender, e.Uri))
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            // User-chosen websites may redirect to other domains, including
+            // sign-in providers. Keep those web pages in the same account.
+            if (!IsAllowedInWebsite(e.Uri))
+            {
+                e.Cancel = true;
+                if (IsTeamsMeetingLink(e.Uri))
+                {
+                    OpenExternal(e.Uri);
+                }
+            }
+
+            return;
+        }
+
         if (TryRequestWorkspaceSwitch(sender, e.Uri))
         {
             e.Cancel = true;
@@ -493,6 +542,34 @@ public sealed class NavigationGuard
         var deferral = e.GetDeferral();
         try
         {
+            if (sender is CoreWebView2 website && IsWebsite(website))
+            {
+                e.Handled = true;
+                if (TryRequestLaunchLink(sender, e.Uri))
+                {
+                    return;
+                }
+
+                if (IsAllowedInWebsite(e.Uri))
+                {
+                    var websitePopup = await RequestPopupAsync(website, e).ConfigureAwait(true);
+                    if (websitePopup is not null)
+                    {
+                        e.NewWindow = websitePopup;
+                    }
+                    else if (!IsBlankNavigationUri(e.Uri))
+                    {
+                        website.Navigate(e.Uri);
+                    }
+                }
+                else if (IsTeamsMeetingLink(e.Uri))
+                {
+                    OpenExternal(e.Uri);
+                }
+
+                return;
+            }
+
             // New-tab Gmail, Calendar, and Google sign-in links stay in a new
             // Kea window on the same account profile. A same-tab Calendar hop
             // from Gmail opens Calendar in that new Kea window. Other http(s)
