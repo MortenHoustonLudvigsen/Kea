@@ -2,9 +2,9 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Settings"
-        Width="760"
+        Width="820"
         Height="580"
-        MinWidth="680"
+        MinWidth="740"
         MinHeight="500"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource WindowBackgroundBrush}"
@@ -41,6 +41,32 @@
         <Style x:Key="AccountNavButtonStyle" TargetType="Button" BasedOn="{StaticResource NavButtonStyle}">
             <Setter Property="Padding" Value="10,6" />
             <Setter Property="Margin" Value="16,2,8,2" />
+        </Style>
+        <Style x:Key="AccountMoveButtonStyle" TargetType="Button" BasedOn="{StaticResource NavButtonStyle}">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="6">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.3" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="ActionButtonStyle" TargetType="Button">
             <Setter Property="Padding" Value="12,6" />
@@ -113,7 +139,7 @@
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="230" />
+                <ColumnDefinition Width="290" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
@@ -148,22 +174,51 @@
                             <ItemsControl x:Name="AccountNavList">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Button Style="{StaticResource AccountNavButtonStyle}"
-                                                Tag="{Binding Id}"
-                                                Background="{Binding NavBrush}"
-                                                AutomationProperties.Name="{Binding DisplayName}"
-                                                Click="OnAccountNavClick">
-                                            <DockPanel>
-                                                <Border Width="22"
-                                                        Height="22"
-                                                        CornerRadius="11"
-                                                        Margin="0,0,8,0"
-                                                        Background="{Binding Color, Converter={StaticResource HexColorConverter}}" />
-                                                <TextBlock Text="{Binding DisplayName}"
-                                                           VerticalAlignment="Center"
-                                                           TextTrimming="CharacterEllipsis" />
-                                            </DockPanel>
-                                        </Button>
+                                        <DockPanel LastChildFill="True">
+                                            <StackPanel DockPanel.Dock="Right"
+                                                        Orientation="Horizontal"
+                                                        VerticalAlignment="Center"
+                                                        Margin="0,0,6,0">
+                                                <Button Content="↑"
+                                                        Style="{StaticResource AccountMoveButtonStyle}"
+                                                        Tag="{Binding Id}"
+                                                        IsEnabled="{Binding CanMoveUp}"
+                                                        ToolTip="Move up"
+                                                        AutomationProperties.Name="{Binding MoveUpName}"
+                                                        Click="OnMoveAccountUpClick" />
+                                                <Button Content="↓"
+                                                        Style="{StaticResource AccountMoveButtonStyle}"
+                                                        Tag="{Binding Id}"
+                                                        IsEnabled="{Binding CanMoveDown}"
+                                                        ToolTip="Move down"
+                                                        AutomationProperties.Name="{Binding MoveDownName}"
+                                                        Click="OnMoveAccountDownClick" />
+                                            </StackPanel>
+                                            <Button Style="{StaticResource AccountNavButtonStyle}"
+                                                    Margin="16,2,2,2"
+                                                    Tag="{Binding Id}"
+                                                    Background="{Binding NavBrush}"
+                                                    ToolTip="{Binding ToolTip}"
+                                                    AutomationProperties.Name="{Binding DisplayName}"
+                                                    Click="OnAccountNavClick">
+                                                <DockPanel>
+                                                    <Border Width="22"
+                                                            Height="22"
+                                                            CornerRadius="11"
+                                                            Margin="0,0,8,0"
+                                                            Background="{Binding Color, Converter={StaticResource HexColorConverter}}">
+                                                        <Ellipse Visibility="{Binding AvatarVisibility}">
+                                                            <Ellipse.Fill>
+                                                                <ImageBrush ImageSource="{Binding Avatar}" Stretch="UniformToFill" />
+                                                            </Ellipse.Fill>
+                                                        </Ellipse>
+                                                    </Border>
+                                                    <TextBlock Text="{Binding DisplayName}"
+                                                               VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                </DockPanel>
+                                            </Button>
+                                        </DockPanel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
@@ -185,7 +240,8 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1" Margin="24,20,24,8">
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid Margin="24,20,24,8">
                 <StackPanel x:Name="GeneralPane">
                     <TextBlock Text="General"
                                FontSize="20"
@@ -216,9 +272,22 @@
                     <TextBlock x:Name="AccountEmailText"
                                FontSize="20"
                                FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis"
                                Margin="0,0,0,16" />
-                    <TextBlock Text="Select Account Color:"
+                    <TextBlock x:Name="AccountWebsiteText"
+                               Visibility="Collapsed"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,-10,0,12" />
+                    <TextBlock x:Name="AccountColorLabel"
+                               Text="Select Account Color:"
                                Margin="0,0,0,8" />
+                    <TextBlock x:Name="AccountColorHint"
+                               Text="Colors the Kea header and the initial shown when the website has no favicon."
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,-4,0,8"
+                               Visibility="Collapsed" />
                     <DockPanel Margin="0,0,0,16">
                         <Border x:Name="CurrentColorSwatch"
                                 Width="36"
@@ -388,6 +457,7 @@
                             Click="OnCheckForUpdatesClick" />
                 </StackPanel>
             </Grid>
+            </ScrollViewer>
         </Grid>
     </DockPanel>
 </Window>

@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<Guid, AccountViews> _views = [];
     private readonly SemaphoreSlim _viewGate = new(1, 1);
     private readonly NavigationGuard _navigationGuard = new();
+    internal WebsiteAvatar WebsiteAvatars { get; } = new();
+    private readonly Dictionary<Guid, Uri> _initialWebsitePages = [];
     private readonly NotificationBridge _notificationBridge = new();
     private readonly DownloadBridge _downloadBridge;
     private readonly MarkdownComposer _markdownComposer = new();
@@ -100,6 +102,7 @@ public partial class MainWindow : Window
         ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
+        WebsiteAvatars.Changed += OnWebsiteAvatarsChanged;
         _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested += OnPopupRequested;
         _navigationGuard.ExternalNavigationRequested += OnExternalNavigationRequested;
@@ -260,6 +263,8 @@ public partial class MainWindow : Window
         _closed = true;
         _warmGeneration++;
         AccountStore.Changed -= OnAccountStoreChanged;
+        WebsiteAvatars.Changed -= OnWebsiteAvatarsChanged;
+        WebsiteAvatars.Dispose();
         _navigationGuard.WorkspaceSwitchRequested -= OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested -= OnPopupRequested;
         _navigationGuard.ExternalNavigationRequested -= OnExternalNavigationRequested;
@@ -324,18 +329,37 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(RefreshAccountList);
     }
 
+    private void OnWebsiteAvatarsChanged(object? sender, EventArgs e)
+    {
+        if (!_closed)
+        {
+            RefreshAccountList();
+        }
+    }
+
     private void RefreshAccountList()
     {
         _suppressSelection = true;
         try
         {
+            if (IsLoaded && !_closed)
+            {
+                foreach (var website in AccountStore.Accounts.Where(account => account.IsWebsite))
+                {
+                    _ = WebsiteAvatars.RefreshAsync(website);
+                }
+            }
+
             AccountStrip.ItemsSource = AccountStore.Accounts
                 .Select(account => new AccountHeaderItem(
                     account.Id,
                     account.AccountName,
                     account.Color,
                     account.Id == AccountStore.SelectedAccountId,
-                    AccountAvatarReader.TryLoadCached(account.Id)))
+                    account.IsWebsite
+                        ? WebsiteAvatars.Get(account)
+                        : AccountAvatarReader.TryLoadCached(account.Id),
+                    account.IsWebsite ? account.Url ?? account.AccountName : account.AccountName))
                 .ToList();
             ApplyHeaderChrome();
         }
@@ -384,10 +408,22 @@ public partial class MainWindow : Window
 
     public Task RemoveSelectedAccountAsync() => RemoveSelectedAccountCoreAsync();
 
-    public async Task AddAccountFromUiAsync()
+    public async Task<Account?> AddAccountFromUiAsync(Window? dialogOwner = null)
     {
-        var account = AccountStore.Add();
+        var dialog = new AddAccountWindow(AccountStore)
+        {
+            Owner = dialogOwner ?? this
+        };
+        if (dialog.ShowDialog() != true)
+        {
+            return null;
+        }
+
+        var account = dialog.WebsiteAddress is string url
+            ? AccountStore.AddWebsite(url)
+            : AccountStore.Add();
         await EnsureVisibleAccountAsync(account, WorkspaceKind.Mail).ConfigureAwait(true);
+        return account;
     }
 
     public async Task RemoveAccountFromUiAsync(Guid accountId)
@@ -421,7 +457,7 @@ public partial class MainWindow : Window
 
         var result = MessageBox.Show(
             this,
-            $"Remove {account.AccountName}? The Gmail and Calendar profile folder is kept on disk in this version.",
+            $"Remove {account.AccountName}? The {(account.IsWebsite ? "website" : "Gmail and Calendar")} profile folder is kept on disk in this version.",
             "Remove account",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -443,9 +479,13 @@ public partial class MainWindow : Window
         QueueWarmInactiveAccounts();
     }
 
+    private bool IsWebsiteVisible =>
+        _visibleAccountId is Guid id &&
+        AccountStore.Accounts.Any(account => account.Id == id && account.IsWebsite);
+
     private async Task ToggleMarkdownCoreAsync()
     {
-        if (_visibleWorkspace != WorkspaceKind.Mail)
+        if (_visibleWorkspace != WorkspaceKind.Mail || IsWebsiteVisible)
         {
             SetHint("Markdown compose is available in Gmail.");
             return;
@@ -458,7 +498,8 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.M &&
             Keyboard.Modifiers == (ModifierKeys.Alt | ModifierKeys.Shift) &&
-            _visibleWorkspace == WorkspaceKind.Mail)
+            _visibleWorkspace == WorkspaceKind.Mail &&
+            !IsWebsiteVisible)
         {
             e.Handled = true;
             await _markdownComposer.ToggleAsync(ActiveWebView?.CoreWebView2).ConfigureAwait(true);
@@ -624,7 +665,8 @@ public partial class MainWindow : Window
                 Owner = this
             };
             ApplyPopupFeatures(popup, e.Request.WindowFeatures);
-            if (NavigationGuard.WorkspaceForUri(e.Request.Uri) == WorkspaceKind.Calendar)
+            var isWebsite = _navigationGuard.IsWebsite(e.Opener);
+            if (!isWebsite && NavigationGuard.WorkspaceForUri(e.Request.Uri) == WorkspaceKind.Calendar)
             {
                 popup.Width = 1100;
                 popup.Height = 800;
@@ -653,9 +695,9 @@ public partial class MainWindow : Window
             }
 
             var popupCore = popup.Core;
-            _navigationGuard.Attach(popupCore);
+            _navigationGuard.Attach(popupCore, isWebsite);
             _downloadBridge.Attach(popupCore);
-            if (FindAccount(e.Opener) is Account account)
+            if (!isWebsite && FindAccount(e.Opener) is Account account)
             {
                 _notificationBridge.Attach(popupCore, account);
             }
@@ -681,7 +723,7 @@ public partial class MainWindow : Window
     {
         var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == accountId)
             ?? AccountStore.SelectedAccount;
-        if (account is null)
+        if (account is null || account.IsWebsite)
         {
             return;
         }
@@ -814,6 +856,13 @@ public partial class MainWindow : Window
 
     private void OnVisibleNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (sender is CoreWebView2 failed && !e.IsSuccess && _navigationGuard.IsWebsite(failed))
+        {
+            HideStatus();
+            UpdateWebsiteNavigation();
+            return;
+        }
+
         if (sender is CoreWebView2 core && IsLoadedSource(core.Source))
         {
             HideStatus();
@@ -898,7 +947,10 @@ public partial class MainWindow : Window
         try
         {
             var popup = _popups.FirstOrDefault(item => item.Core == e.Core);
-            if (popup is not null && !NavigationGuard.IsAllowedInApp(e.Core.Source))
+            if (popup is not null &&
+                !(_navigationGuard.IsWebsite(e.Core)
+                    ? NavigationGuard.IsAllowedInWebsite(e.Core.Source)
+                    : NavigationGuard.IsAllowedInApp(e.Core.Source)))
             {
                 popup.Close();
             }
@@ -947,7 +999,7 @@ public partial class MainWindow : Window
 
         if (!mailAlreadyLoaded)
         {
-            ShowStatus("Loading Gmail…");
+            ShowStatus(account.IsWebsite ? $"Loading {account.AccountName}…" : "Loading Gmail…");
         }
 
         try
@@ -957,14 +1009,20 @@ public partial class MainWindow : Window
                 _views.TryGetValue(previousId, out var previous))
             {
                 previous.Mail.Visibility = Visibility.Collapsed;
-                previous.Calendar.Visibility = Visibility.Collapsed;
+                if (previous.Calendar is not null)
+                {
+                    previous.Calendar.Visibility = Visibility.Collapsed;
+                }
             }
 
             var views = await GetOrCreateViewsAsync(account).ConfigureAwait(true);
-            var webView = workspace == WorkspaceKind.Calendar ? views.Calendar : views.Mail;
+            var webView = workspace == WorkspaceKind.Calendar && views.Calendar is not null
+                ? views.Calendar
+                : views.Mail;
             webView.Visibility = Visibility.Visible;
             _visibleAccountId = account.Id;
             _visibleWorkspace = workspace;
+            UpdateWebsiteNavigation();
             ApplyWindowTitle();
             ApplyHeaderChrome();
             WatchVisibleNavigation(webView);
@@ -1004,21 +1062,29 @@ public partial class MainWindow : Window
             }
 
             var mail = CreateHostedWebView();
-            var calendar = CreateHostedWebView();
+            var calendar = account.IsWebsite ? null : CreateHostedWebView();
             var views = new AccountViews(mail, calendar);
             _views[account.Id] = views;
 
             try
             {
                 await InitializeViewAsync(mail, account, WorkspaceKind.Mail, attachExtensions: true).ConfigureAwait(true);
-                await InitializeViewAsync(calendar, account, WorkspaceKind.Calendar, attachExtensions: false).ConfigureAwait(true);
+                if (calendar is not null)
+                {
+                    await InitializeViewAsync(calendar, account, WorkspaceKind.Calendar, attachExtensions: false).ConfigureAwait(true);
+                }
+
                 return views;
             }
             catch
             {
                 _views.Remove(account.Id);
                 DisposeView(mail, detachMarkdown: true);
-                DisposeView(calendar, detachMarkdown: false);
+                if (calendar is not null)
+                {
+                    DisposeView(calendar, detachMarkdown: false);
+                }
+
                 throw;
             }
         }
@@ -1121,13 +1187,33 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("WebView2 failed to initialize.");
         }
 
-        _navigationGuard.Attach(webView.CoreWebView2);
+        _navigationGuard.Attach(webView.CoreWebView2, account.IsWebsite);
         _downloadBridge.Attach(webView.CoreWebView2);
-        _notificationBridge.Attach(webView.CoreWebView2, account);
+        if (!account.IsWebsite)
+        {
+            _notificationBridge.Attach(webView.CoreWebView2, account);
+        }
 
         if (attachExtensions)
         {
             await _extensionLoader.AttachAsync(webView.CoreWebView2, account).ConfigureAwait(true);
+        }
+
+        if (account.IsWebsite)
+        {
+            if (!WebsiteUrl.TryNormalize(account.Url, out var url))
+            {
+                throw new InvalidOperationException("This website account does not have a valid URL.");
+            }
+
+            webView.CoreWebView2.NavigationCompleted += OnAccountViewNavigationCompleted;
+            webView.CoreWebView2.HistoryChanged += OnWebsiteHistoryChanged;
+            webView.CoreWebView2.SourceChanged += OnWebsiteSourceChanged;
+            webView.CoreWebView2.FaviconChanged += OnWebsiteFaviconChanged;
+            _zoomSync.Attach(webView);
+            webView.CoreWebView2.Navigate(url);
+            _resizeGrips.Layout();
+            return;
         }
 
         if (workspace == WorkspaceKind.Mail)
@@ -1161,12 +1247,22 @@ public partial class MainWindow : Window
 
         if (IsLoadedSource(core.Source))
         {
+            if (e.IsSuccess && _navigationGuard.IsWebsite(core))
+            {
+                CaptureWebsiteFavicon(core);
+            }
+
             await CaptureAccountIdentityAsync(core).ConfigureAwait(true);
         }
     }
 
     private async Task CaptureAccountIdentityAsync(CoreWebView2 core)
     {
+        if (_navigationGuard.IsWebsite(core))
+        {
+            return;
+        }
+
         await CaptureAccountEmailAsync(core).ConfigureAwait(true);
         await CaptureAccountAvatarAsync(core).ConfigureAwait(true);
     }
@@ -1254,7 +1350,10 @@ public partial class MainWindow : Window
         }
 
         DisposeView(views.Mail, detachMarkdown: true);
-        DisposeView(views.Calendar, detachMarkdown: false);
+        if (views.Calendar is not null)
+        {
+            DisposeView(views.Calendar, detachMarkdown: false);
+        }
         _extensionLoader.ForgetAccount(accountId);
         _unreadByAccount.Remove(accountId);
         ApplyUnreadChrome();
@@ -1272,7 +1371,10 @@ public partial class MainWindow : Window
         foreach (var pair in _views.ToArray())
         {
             DisposeView(pair.Value.Mail, detachMarkdown: true);
-            DisposeView(pair.Value.Calendar, detachMarkdown: false);
+            if (pair.Value.Calendar is not null)
+            {
+                DisposeView(pair.Value.Calendar, detachMarkdown: false);
+            }
             _extensionLoader.ForgetAccount(pair.Key);
         }
 
@@ -1301,9 +1403,20 @@ public partial class MainWindow : Window
     {
         void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
         {
-            if (IsBlankPopupUri(args.Uri) ||
-                NavigationGuard.IsTeamsMeetingLink(args.Uri) ||
-                !NavigationGuard.ShouldOpenInKeaWindow(args.Uri))
+            if (IsBlankPopupUri(args.Uri))
+            {
+                return;
+            }
+
+            if (_navigationGuard.IsWebsite(popupCore))
+            {
+                if (!NavigationGuard.IsAllowedInWebsite(args.Uri))
+                {
+                    return;
+                }
+            }
+            else if (NavigationGuard.IsTeamsMeetingLink(args.Uri) ||
+                     !NavigationGuard.ShouldOpenInKeaWindow(args.Uri))
             {
                 return;
             }
@@ -1345,6 +1458,9 @@ public partial class MainWindow : Window
         {
             webView.CoreWebView2.NavigationCompleted -= OnAccountViewNavigationCompleted;
             webView.CoreWebView2.DocumentTitleChanged -= OnMailTitleChanged;
+            webView.CoreWebView2.HistoryChanged -= OnWebsiteHistoryChanged;
+            webView.CoreWebView2.SourceChanged -= OnWebsiteSourceChanged;
+            webView.CoreWebView2.FaviconChanged -= OnWebsiteFaviconChanged;
             _navigationGuard.Detach(webView.CoreWebView2);
             _downloadBridge.Detach(webView.CoreWebView2);
             _notificationBridge.Detach(webView.CoreWebView2);
@@ -1387,7 +1503,7 @@ public partial class MainWindow : Window
     {
         foreach (var pair in _views)
         {
-            if (pair.Value.Mail.CoreWebView2 == core || pair.Value.Calendar.CoreWebView2 == core)
+            if (pair.Value.Mail.CoreWebView2 == core || (pair.Value.Calendar is not null && pair.Value.Calendar.CoreWebView2 == core))
             {
                 return AccountStore.Accounts.FirstOrDefault(account => account.Id == pair.Key);
             }
@@ -1502,9 +1618,12 @@ public partial class MainWindow : Window
         string displayName,
         string color,
         bool isSelected,
-        ImageSource? avatar)
+        ImageSource? avatar,
+        string toolTip)
     {
         public Guid Id { get; } = id;
+
+        public string ToolTip { get; } = toolTip;
 
         public string DisplayName { get; } = displayName;
 
@@ -1614,9 +1733,26 @@ public partial class MainWindow : Window
         await OpenCalendarLaunchAsync(request.Value).ConfigureAwait(true);
     }
 
+    private Account? GmailAccountForLaunch()
+    {
+        var selected = AccountStore.SelectedAccount;
+        if (selected is { IsWebsite: false })
+        {
+            return selected;
+        }
+
+        var gmail = AccountStore.Accounts.FirstOrDefault(account => !account.IsWebsite);
+        if (gmail is null)
+        {
+            SetHint("Add a Gmail account to open email or calendar links.");
+        }
+
+        return gmail;
+    }
+
     private async Task OpenMailtoAsync(string mailtoUri)
     {
-        var account = AccountStore.SelectedAccount;
+        var account = GmailAccountForLaunch();
         if (account is null)
         {
             return;
@@ -1634,7 +1770,7 @@ public partial class MainWindow : Window
 
     private async Task OpenCalendarLaunchAsync(string calendarValue)
     {
-        var account = AccountStore.SelectedAccount;
+        var account = GmailAccountForLaunch();
         if (account is null)
         {
             return;
@@ -1660,6 +1796,125 @@ public partial class MainWindow : Window
 
         var addUrl = "https://calendar.google.com/calendar/render?cid=" + Uri.EscapeDataString(feed);
         await OpenCalendarWindowAsync(account.Id, addUrl).ConfigureAwait(true);
+    }
+
+    private void OnWebsiteFaviconChanged(object? sender, object e)
+    {
+        if (sender is CoreWebView2 core)
+        {
+            CaptureWebsiteFavicon(core);
+        }
+    }
+
+    private void CaptureWebsiteFavicon(CoreWebView2 core)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        // Only use the main view of this website account, and keep its icon
+        // stable if the user follows a link to another website.
+        foreach (var pair in _views)
+        {
+            if (pair.Value.Mail.CoreWebView2 != core)
+            {
+                continue;
+            }
+
+            var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == pair.Key);
+            if (account is { IsWebsite: true } && !WebsiteAvatars.HasFetched(account))
+            {
+                if (Uri.TryCreate(core.Source, UriKind.Absolute, out var current) &&
+                    Uri.TryCreate(account.Url, UriKind.Absolute, out var saved))
+                {
+                    if (!_initialWebsitePages.ContainsKey(account.Id) && IsLoadedSource(core.Source))
+                    {
+                        _initialWebsitePages[account.Id] = current;
+                    }
+
+                    if (SameSite(current, saved) ||
+                        (_initialWebsitePages.TryGetValue(account.Id, out var initial) && SameSite(current, initial)))
+                    {
+                        _ = WebsiteAvatars.CaptureFromBrowserAsync(account, core);
+                    }
+                }
+            }
+
+            return;
+        }
+    }
+
+    private static bool SameSite(Uri first, Uri second)
+    {
+        static string Host(Uri uri) =>
+            uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+        return string.Equals(Host(first), Host(second), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void OnWebsiteHistoryChanged(object? sender, object e) => UpdateWebsiteNavigation();
+
+    private void OnWebsiteSourceChanged(object? sender, CoreWebView2SourceChangedEventArgs e) =>
+        UpdateWebsiteNavigation();
+
+    private void UpdateWebsiteNavigation()
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        var account = _visibleAccountId is Guid id
+            ? AccountStore.Accounts.FirstOrDefault(item => item.Id == id)
+            : null;
+        if (account is not { IsWebsite: true })
+        {
+            WebsiteNavigationBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        WebsiteNavigationBar.Visibility = Visibility.Visible;
+        var core = ActiveWebView?.CoreWebView2;
+        WebsiteBackButton.IsEnabled = core?.CanGoBack == true;
+        WebsiteForwardButton.IsEnabled = core?.CanGoForward == true;
+        var address = core is not null && IsLoadedSource(core.Source) ? core.Source : account.Url ?? "";
+        WebsiteAddressText.Text = address;
+        WebsiteAddressText.ToolTip = address;
+    }
+
+    private void OnWebsiteBackClick(object sender, RoutedEventArgs e)
+    {
+        if (IsWebsiteVisible && ActiveWebView?.CoreWebView2 is { CanGoBack: true } core)
+        {
+            core.GoBack();
+        }
+    }
+
+    private void OnWebsiteForwardClick(object sender, RoutedEventArgs e)
+    {
+        if (IsWebsiteVisible && ActiveWebView?.CoreWebView2 is { CanGoForward: true } core)
+        {
+            core.GoForward();
+        }
+    }
+
+    private void OnWebsiteReloadClick(object sender, RoutedEventArgs e)
+    {
+        if (IsWebsiteVisible)
+        {
+            ActiveWebView?.CoreWebView2?.Reload();
+        }
+    }
+
+    private void OnWebsiteHomeClick(object sender, RoutedEventArgs e)
+    {
+        if (IsWebsiteVisible &&
+            _visibleAccountId is Guid id &&
+            AccountStore.Accounts.FirstOrDefault(account => account.Id == id) is Account account &&
+            WebsiteUrl.TryNormalize(account.Url, out var url))
+        {
+            ActiveWebView?.CoreWebView2?.Navigate(url);
+        }
     }
 
     private void OnMailTitleChanged(object? sender, object e)
@@ -1689,6 +1944,12 @@ public partial class MainWindow : Window
         var unread = _visibleAccountId is Guid id && _unreadByAccount.TryGetValue(id, out var count)
             ? count
             : 0;
+        if (account.IsWebsite)
+        {
+            Title = $"Kea — {account.AccountName}";
+            return;
+        }
+
         var workspace = _visibleWorkspace == WorkspaceKind.Calendar ? "Calendar" : "Gmail";
         Title = unread > 0
             ? $"Kea — {account.AccountName} — {workspace} ({unread})"
@@ -1760,7 +2021,7 @@ public partial class MainWindow : Window
                 return views.Mail;
             }
 
-            if (views.Calendar.CoreWebView2 == core)
+            if (views.Calendar is not null && views.Calendar.CoreWebView2 == core)
             {
                 return views.Calendar;
             }
@@ -1776,10 +2037,10 @@ public partial class MainWindow : Window
         return settings;
     }
 
-    private sealed class AccountViews(WebView2 mail, WebView2 calendar)
+    private sealed class AccountViews(WebView2 mail, WebView2? calendar)
     {
         public WebView2 Mail { get; } = mail;
 
-        public WebView2 Calendar { get; } = calendar;
+        public WebView2? Calendar { get; } = calendar;
     }
 }

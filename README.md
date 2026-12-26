@@ -4,6 +4,14 @@ Kea is a native Windows wrapper for Gmail and Google Calendar. It hosts the real
 
 v1 covers email and calendar only. It does not include Docs, Sheets, Drive, Chat, Meet, or any other Kiwi or Google apps.
 
+## Accounts
+
+Use **Add account** in the header or in **Settings** to add a Gmail account or a website. A website is identified by its URL. Enter an HTTP or HTTPS address, or a domain such as `example.com`, which Kea opens over HTTPS. Selecting the website's avatar opens that website inside Kea, in its own browser profile. The website toolbar provides Back, Forward, Reload, and Home.
+
+Kea fetches each website's favicon and caches it for the website avatar in the header and in Settings. If the website has no available favicon, the avatar shows the first letter of its domain. For a website account, the color picker changes the Kea header and the fallback initial. Gmail accounts keep their Gmail avatars.
+
+In **Settings**, use the up and down arrows beside an account to reorder Gmail and website accounts. Kea saves the order and uses it for the header avatars. Existing saved accounts continue to open as Gmail accounts.
+
 ## Requirements
 
 - Windows 10 or later
