@@ -240,7 +240,8 @@
                 </DockPanel>
             </Border>
 
-            <Grid Grid.Column="1" Margin="24,20,24,8">
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid Margin="24,20,24,8">
                 <StackPanel x:Name="GeneralPane">
                     <TextBlock Text="General"
                                FontSize="20"
@@ -449,6 +450,7 @@
                             Click="OnCheckForUpdatesClick" />
                 </StackPanel>
             </Grid>
+            </ScrollViewer>
         </Grid>
     </DockPanel>
 </Window>
