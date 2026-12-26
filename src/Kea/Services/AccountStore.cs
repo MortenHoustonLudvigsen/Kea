@@ -165,7 +165,7 @@ public sealed class AccountStore
             throw new InvalidOperationException("This website has already been added.");
         }
 
-        var account = CreateAccount(WebsiteUrl.NameFor(normalized), WebsiteAvatar.ColorFor(normalized));
+        var account = CreateAccount(WebsiteUrl.NameFor(normalized));
         account.Kind = AccountKind.Website;
         account.Url = normalized;
         _accounts.Add(account);

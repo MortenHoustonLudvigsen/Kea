@@ -22,6 +22,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<Guid, AccountViews> _views = [];
     private readonly SemaphoreSlim _viewGate = new(1, 1);
     private readonly NavigationGuard _navigationGuard = new();
+    internal WebsiteAvatar WebsiteAvatars { get; } = new();
+    private readonly Dictionary<Guid, Uri> _initialWebsitePages = [];
     private readonly NotificationBridge _notificationBridge = new();
     private readonly DownloadBridge _downloadBridge;
     private readonly MarkdownComposer _markdownComposer = new();
@@ -100,6 +102,7 @@ public partial class MainWindow : Window
         ThemeManager.Apply();
         _trayIcon = CreateTrayIcon();
         AccountStore.Changed += OnAccountStoreChanged;
+        WebsiteAvatars.Changed += OnWebsiteAvatarsChanged;
         _navigationGuard.WorkspaceSwitchRequested += OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested += OnPopupRequested;
         _navigationGuard.ExternalNavigationRequested += OnExternalNavigationRequested;
@@ -260,6 +263,8 @@ public partial class MainWindow : Window
         _closed = true;
         _warmGeneration++;
         AccountStore.Changed -= OnAccountStoreChanged;
+        WebsiteAvatars.Changed -= OnWebsiteAvatarsChanged;
+        WebsiteAvatars.Dispose();
         _navigationGuard.WorkspaceSwitchRequested -= OnWorkspaceSwitchRequested;
         _navigationGuard.PopupRequested -= OnPopupRequested;
         _navigationGuard.ExternalNavigationRequested -= OnExternalNavigationRequested;
@@ -324,11 +329,27 @@ public partial class MainWindow : Window
         Dispatcher.Invoke(RefreshAccountList);
     }
 
+    private void OnWebsiteAvatarsChanged(object? sender, EventArgs e)
+    {
+        if (!_closed)
+        {
+            RefreshAccountList();
+        }
+    }
+
     private void RefreshAccountList()
     {
         _suppressSelection = true;
         try
         {
+            if (IsLoaded && !_closed)
+            {
+                foreach (var website in AccountStore.Accounts.Where(account => account.IsWebsite))
+                {
+                    _ = WebsiteAvatars.RefreshAsync(website);
+                }
+            }
+
             AccountStrip.ItemsSource = AccountStore.Accounts
                 .Select(account => new AccountHeaderItem(
                     account.Id,
@@ -336,7 +357,7 @@ public partial class MainWindow : Window
                     account.Color,
                     account.Id == AccountStore.SelectedAccountId,
                     account.IsWebsite
-                        ? WebsiteAvatar.Get(account.Url)
+                        ? WebsiteAvatars.Get(account)
                         : AccountAvatarReader.TryLoadCached(account.Id),
                     account.IsWebsite ? account.Url ?? account.AccountName : account.AccountName))
                 .ToList();
@@ -1188,6 +1209,7 @@ public partial class MainWindow : Window
             webView.CoreWebView2.NavigationCompleted += OnAccountViewNavigationCompleted;
             webView.CoreWebView2.HistoryChanged += OnWebsiteHistoryChanged;
             webView.CoreWebView2.SourceChanged += OnWebsiteSourceChanged;
+            webView.CoreWebView2.FaviconChanged += OnWebsiteFaviconChanged;
             _zoomSync.Attach(webView);
             webView.CoreWebView2.Navigate(url);
             _resizeGrips.Layout();
@@ -1225,6 +1247,11 @@ public partial class MainWindow : Window
 
         if (IsLoadedSource(core.Source))
         {
+            if (e.IsSuccess && _navigationGuard.IsWebsite(core))
+            {
+                CaptureWebsiteFavicon(core);
+            }
+
             await CaptureAccountIdentityAsync(core).ConfigureAwait(true);
         }
     }
@@ -1433,6 +1460,7 @@ public partial class MainWindow : Window
             webView.CoreWebView2.DocumentTitleChanged -= OnMailTitleChanged;
             webView.CoreWebView2.HistoryChanged -= OnWebsiteHistoryChanged;
             webView.CoreWebView2.SourceChanged -= OnWebsiteSourceChanged;
+            webView.CoreWebView2.FaviconChanged -= OnWebsiteFaviconChanged;
             _navigationGuard.Detach(webView.CoreWebView2);
             _downloadBridge.Detach(webView.CoreWebView2);
             _notificationBridge.Detach(webView.CoreWebView2);
@@ -1768,6 +1796,60 @@ public partial class MainWindow : Window
 
         var addUrl = "https://calendar.google.com/calendar/render?cid=" + Uri.EscapeDataString(feed);
         await OpenCalendarWindowAsync(account.Id, addUrl).ConfigureAwait(true);
+    }
+
+    private void OnWebsiteFaviconChanged(object? sender, object e)
+    {
+        if (sender is CoreWebView2 core)
+        {
+            CaptureWebsiteFavicon(core);
+        }
+    }
+
+    private void CaptureWebsiteFavicon(CoreWebView2 core)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        // Only use the main view of this website account, and keep its icon
+        // stable if the user follows a link to another website.
+        foreach (var pair in _views)
+        {
+            if (pair.Value.Mail.CoreWebView2 != core)
+            {
+                continue;
+            }
+
+            var account = AccountStore.Accounts.FirstOrDefault(item => item.Id == pair.Key);
+            if (account is { IsWebsite: true } && !WebsiteAvatars.HasFetched(account))
+            {
+                if (Uri.TryCreate(core.Source, UriKind.Absolute, out var current) &&
+                    Uri.TryCreate(account.Url, UriKind.Absolute, out var saved))
+                {
+                    if (!_initialWebsitePages.ContainsKey(account.Id) && IsLoadedSource(core.Source))
+                    {
+                        _initialWebsitePages[account.Id] = current;
+                    }
+
+                    if (SameSite(current, saved) ||
+                        (_initialWebsitePages.TryGetValue(account.Id, out var initial) && SameSite(current, initial)))
+                    {
+                        _ = WebsiteAvatars.CaptureFromBrowserAsync(account, core);
+                    }
+                }
+            }
+
+            return;
+        }
+    }
+
+    private static bool SameSite(Uri first, Uri second)
+    {
+        static string Host(Uri uri) =>
+            uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+        return string.Equals(Host(first), Host(second), StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnWebsiteHistoryChanged(object? sender, object e) => UpdateWebsiteNavigation();

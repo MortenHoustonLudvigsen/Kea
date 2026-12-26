@@ -44,6 +44,7 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         Loaded += OnLoaded;
         owner.AccountStore.Changed += OnAccountsChanged;
+        owner.WebsiteAvatars.Changed += OnWebsiteAvatarsChanged;
         PresetSwatchList.ItemsSource = Palette;
         HueTrack.Fill = CreateHueBrush();
     }
@@ -51,6 +52,7 @@ public partial class SettingsWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _owner.AccountStore.Changed -= OnAccountsChanged;
+        _owner.WebsiteAvatars.Changed -= OnWebsiteAvatarsChanged;
         base.OnClosed(e);
     }
 
@@ -83,6 +85,8 @@ public partial class SettingsWindow : Window
         });
     }
 
+    private void OnWebsiteAvatarsChanged(object? sender, EventArgs e) => RefreshAccounts();
+
     private void RefreshAccounts()
     {
         var selectedNav = TryFindResource("SelectedBrush") as Brush ?? Brushes.Transparent;
@@ -93,7 +97,7 @@ public partial class SettingsWindow : Window
                 account.AccountName,
                 account.Color,
                 account.Id == _selectedAccountId ? selectedNav : Brushes.Transparent,
-                account.IsWebsite ? WebsiteAvatar.Get(account.Url) : null,
+                account.IsWebsite ? _owner.WebsiteAvatars.Get(account) : null,
                 account.IsWebsite ? account.Url ?? account.AccountName : account.AccountName,
                 index > 0,
                 index < accounts.Count - 1))
@@ -220,6 +224,8 @@ public partial class SettingsWindow : Window
         AccountEmailText.ToolTip = account.AccountName;
         AccountWebsiteText.Text = account.IsWebsite ? $"Website: {account.Url}" : "";
         AccountWebsiteText.Visibility = account.IsWebsite ? Visibility.Visible : Visibility.Collapsed;
+        AccountColorLabel.Text = account.IsWebsite ? "Select Header Color:" : "Select Account Color:";
+        AccountColorHint.Visibility = account.IsWebsite ? Visibility.Visible : Visibility.Collapsed;
         ShowPane(AccountPane, null);
         LoadPicker(account.Color);
         RefreshAccounts();

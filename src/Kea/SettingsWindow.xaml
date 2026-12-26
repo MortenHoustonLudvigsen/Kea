@@ -279,8 +279,15 @@
                                TextWrapping="Wrap"
                                Foreground="{DynamicResource TextMutedBrush}"
                                Margin="0,-10,0,12" />
-                    <TextBlock Text="Select Account Color:"
+                    <TextBlock x:Name="AccountColorLabel"
+                               Text="Select Account Color:"
                                Margin="0,0,0,8" />
+                    <TextBlock x:Name="AccountColorHint"
+                               Text="Colors the Kea header and the initial shown when the website has no favicon."
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextMutedBrush}"
+                               Margin="0,-4,0,8"
+                               Visibility="Collapsed" />
                     <DockPanel Margin="0,0,0,16">
                         <Border x:Name="CurrentColorSwatch"
                                 Width="36"
