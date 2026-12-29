@@ -1525,6 +1525,10 @@ public partial class MainWindow : Window
         var color = ThemeManager.ParseColor(AccountStore.SelectedAccount?.Color);
         HeaderBar.Background = new SolidColorBrush(color);
         var foreground = ThemeManager.ForegroundFor(color);
+        WebsiteHomeButton.Foreground = foreground;
+        WebsiteBackButton.Foreground = foreground;
+        WebsiteForwardButton.Foreground = foreground;
+        WebsiteReloadButton.Foreground = foreground;
         SettingsButton.Foreground = foreground;
         MinimizeButton.Foreground = foreground;
         MaximizeButton.Foreground = foreground;
@@ -1867,19 +1871,18 @@ public partial class MainWindow : Window
         var account = _visibleAccountId is Guid id
             ? AccountStore.Accounts.FirstOrDefault(item => item.Id == id)
             : null;
-        if (account is not { IsWebsite: true })
+        if (account is not { IsWebsite: true } || _visibleWorkspace == WorkspaceKind.Calendar)
         {
-            WebsiteNavigationBar.Visibility = Visibility.Collapsed;
+            WebsiteNavigationButtons.Visibility = Visibility.Collapsed;
+            WebsiteBackButton.IsEnabled = false;
+            WebsiteForwardButton.IsEnabled = false;
             return;
         }
 
-        WebsiteNavigationBar.Visibility = Visibility.Visible;
+        WebsiteNavigationButtons.Visibility = Visibility.Visible;
         var core = ActiveWebView?.CoreWebView2;
         WebsiteBackButton.IsEnabled = core?.CanGoBack == true;
         WebsiteForwardButton.IsEnabled = core?.CanGoForward == true;
-        var address = core is not null && IsLoadedSource(core.Source) ? core.Source : account.Url ?? "";
-        WebsiteAddressText.Text = address;
-        WebsiteAddressText.ToolTip = address;
     }
 
     private void OnWebsiteBackClick(object sender, RoutedEventArgs e)
